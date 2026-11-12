@@ -1,7 +1,176 @@
-from fastapi import FastAPI
-from app.config import settings
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+import sys
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
 
-app = FastAPI(title="StudiFoto", version="0.1.0")
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from sqlalchemy import desc, text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import Base, get_db, get_engine
+from app.models import Comment, Follow, Like, Photo, User
+
+
+class JsonFormatter(logging.Formatter):
+    """Formats log records as single-line JSON strings."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "git_sha": settings.git_sha,
+        }
+        for extra_key in ("method", "path", "status_code", "duration_ms", "user_id"):
+            if hasattr(record, extra_key):
+                payload[extra_key] = getattr(record, extra_key)
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload)
+
+
+def configure_logging() -> logging.Logger:
+    logger = logging.getLogger("studifoto")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(JsonFormatter())
+        logger.addHandler(handler)
+    logger.propagate = False
+    return logger
+
+
+logger = configure_logging()
+
+# Prometheus metrics
+HTTP_REQUESTS_TOTAL = Counter(
+    "studifoto_http_requests_total",
+    "Total HTTP requests handled by StudiFoto",
+    ["method", "endpoint", "status"],
+)
+HTTP_REQUEST_DURATION_SECONDS = Histogram(
+    "studifoto_http_request_duration_seconds",
+    "HTTP request latency in seconds",
+    ["method", "endpoint"],
+)
+PHOTOS_UPLOADED_TOTAL = Counter(
+    "studifoto_photos_uploaded_total",
+    "Total photos uploaded to StudiFoto",
+)
+USERS_REGISTERED_TOTAL = Counter(
+    "studifoto_users_registered_total",
+    "Total users registered on StudiFoto",
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        Base.metadata.create_all(bind=get_engine())
+        logger.info("Database schema verified/initialized")
+    except Exception as exc:
+        logger.error(f"Database initialization deferred: {exc}")
+    yield
+
+
+app = FastAPI(title="StudiFoto", version="1.0.0", lifespan=lifespan)
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+ALLOWED_MIME_TYPES = {"image/jpeg", "image/png"}
+JPEG_MAGIC = b"\xff\xd8\xff"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _get_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(settings.session_secret, salt="studifoto-session")
+
+
+def hash_password(password: str, salt: Optional[str] = None) -> str:
+    if salt is None:
+        salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return f"{salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt, _ = stored_hash.split("$", 1)
+    except ValueError:
+        return False
+    expected = hash_password(password, salt=salt)
+    return hmac.compare_digest(expected, stored_hash)
+
+
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> Optional[User]:
+    token = request.cookies.get("studifoto_session")
+    if not token:
+        return None
+    try:
+        data = _get_serializer().loads(token, max_age=86400 * 7)
+        user_id = int(data.get("uid"))
+    except (BadSignature, ValueError, TypeError):
+        return None
+    return db.query(User).filter(User.id == user_id).first()
+
+
+def _wants_json(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    return "application/json" in accept and "text/html" not in accept
+
+
+@app.middleware("http")
+async def metrics_and_logging_middleware(request: Request, call_next):
+    start_time = time.perf_counter()
+    response = await call_next(request)
+    duration = time.perf_counter() - start_time
+    path = request.url.path
+    metric_path = path
+    if path.startswith("/photos/") and path.endswith("/image"):
+        metric_path = "/photos/{id}/image"
+    elif path.startswith("/photos/") and path.endswith("/like"):
+        metric_path = "/photos/{id}/like"
+    elif path.startswith("/photos/") and path.endswith("/comments"):
+        metric_path = "/photos/{id}/comments"
+    elif path.startswith("/users/") and (path.endswith("/follow") or path.endswith("/unfollow")):
+        metric_path = "/users/{id}/follow"
+
+    HTTP_REQUESTS_TOTAL.labels(
+        method=request.method, endpoint=metric_path, status=str(response.status_code)
+    ).inc()
+    HTTP_REQUEST_DURATION_SECONDS.labels(method=request.method, endpoint=metric_path).observe(
+        duration
+    )
+
+    logger.info(
+        f"{request.method} {path} -> {response.status_code}",
+        extra={
+            "method": request.method,
+            "path": path,
+            "status_code": response.status_code,
+            "duration_ms": round(duration * 1000, 2),
+        },
+    )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Observability Endpoints (App Contract)
+# ---------------------------------------------------------------------------
 
 
 @app.get("/healthz")
@@ -13,6 +182,374 @@ def healthz():
     }
 
 
-@app.get("/")
-def root():
-    return {"service": "StudiFoto", "git_sha": settings.git_sha}
+@app.get("/readyz")
+def readyz(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected", "git_sha": settings.git_sha}
+    except Exception as exc:
+        logger.error(f"Readiness check failed: {exc}")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "error": str(exc)},
+        )
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# ---------------------------------------------------------------------------
+# Authentication Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, error: Optional[str] = None, user: Optional[User] = Depends(get_current_user)):
+    if user:
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"error": error, "git_sha": settings.git_sha},
+    )
+
+
+@app.post("/signup")
+def signup(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    clean_username = username.strip()
+    if len(clean_username) < 2 or len(clean_username) > 64:
+        if _wants_json(request):
+            raise HTTPException(status_code=400, detail="Username must be 2-64 characters")
+        return RedirectResponse(url="/login?error=Username+must+be+2-64+characters", status_code=303)
+    if len(password) < 4:
+        if _wants_json(request):
+            raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+        return RedirectResponse(url="/login?error=Password+too+short", status_code=303)
+
+    existing = db.query(User).filter(User.username == clean_username).first()
+    if existing:
+        if _wants_json(request):
+            raise HTTPException(status_code=409, detail="Username already taken")
+        return RedirectResponse(url="/login?error=Username+already+taken", status_code=303)
+
+    new_user = User(username=clean_username, password_hash=hash_password(password))
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    USERS_REGISTERED_TOTAL.inc()
+
+    token = _get_serializer().dumps({"uid": new_user.id, "username": new_user.username})
+    if _wants_json(request):
+        resp = JSONResponse(
+            status_code=201,
+            content={"id": new_user.id, "username": new_user.username},
+        )
+    else:
+        resp = RedirectResponse(url="/", status_code=303)
+    resp.set_cookie("studifoto_session", token, httponly=True, samesite="lax", max_age=86400 * 7)
+    return resp
+
+
+@app.post("/login")
+def login(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    clean_username = username.strip()
+    user = db.query(User).filter(User.username == clean_username).first()
+    if not user or not verify_password(password, user.password_hash):
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        return RedirectResponse(url="/login?error=Invalid+username+or+password", status_code=303)
+
+    token = _get_serializer().dumps({"uid": user.id, "username": user.username})
+    if _wants_json(request):
+        resp = JSONResponse(content={"id": user.id, "username": user.username})
+    else:
+        resp = RedirectResponse(url="/", status_code=303)
+    resp.set_cookie("studifoto_session", token, httponly=True, samesite="lax", max_age=86400 * 7)
+    return resp
+
+
+@app.post("/logout")
+def logout():
+    resp = RedirectResponse(url="/login", status_code=303)
+    resp.delete_cookie("studifoto_session")
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Feed, Photos, Follow, Likes & Comments
+# ---------------------------------------------------------------------------
+
+
+@app.get("/", response_class=HTMLResponse)
+def feed(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        return RedirectResponse(url="/login", status_code=303)
+
+    followed_rows = (
+        db.query(Follow.followee_id)
+        .filter(Follow.follower_id == current_user.id)
+        .all()
+    )
+    followed_ids = {row[0] for row in followed_rows}
+    visible_author_ids = followed_ids | {current_user.id}
+
+    photos = (
+        db.query(Photo)
+        .filter(Photo.user_id.in_(visible_author_ids))
+        .order_by(desc(Photo.created_at), desc(Photo.id))
+        .limit(50)
+        .all()
+    )
+
+    all_users = (
+        db.query(User)
+        .filter(User.id != current_user.id)
+        .order_by(User.username)
+        .all()
+    )
+
+    liked_photo_ids = {
+        row[0]
+        for row in db.query(Like.photo_id).filter(Like.user_id == current_user.id).all()
+    }
+
+    if _wants_json(request):
+        return JSONResponse(
+            content={
+                "user": {"id": current_user.id, "username": current_user.username},
+                "following_ids": sorted(followed_ids),
+                "photos": [
+                    {
+                        "id": p.id,
+                        "author": p.author.username,
+                        "caption": p.caption,
+                        "mime_type": p.mime_type,
+                        "likes_count": len(p.likes),
+                        "liked_by_me": p.id in liked_photo_ids,
+                        "comments": [
+                            {"author": c.user.username, "content": c.content}
+                            for c in p.comments
+                        ],
+                    }
+                    for p in photos
+                ],
+            }
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "feed.html",
+        {
+            "current_user": current_user,
+            "photos": photos,
+            "all_users": all_users,
+            "followed_ids": followed_ids,
+            "liked_photo_ids": liked_photo_ids,
+            "git_sha": settings.git_sha,
+        },
+    )
+
+
+def _detect_mime(data: bytes, content_type: Optional[str]) -> Optional[str]:
+    if data.startswith(JPEG_MAGIC):
+        return "image/jpeg"
+    if data.startswith(PNG_MAGIC):
+        return "image/png"
+    if content_type in ALLOWED_MIME_TYPES:
+        return content_type
+    return None
+
+
+@app.post("/photos")
+async def upload_photo(
+    request: Request,
+    file: UploadFile = File(...),
+    caption: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file uploaded")
+    if len(data) > settings.max_upload_bytes:
+        raise HTTPException(status_code=413, detail="Photo exceeds maximum size of 10 MB")
+
+    mime_type = _detect_mime(data, file.content_type)
+    if mime_type not in ALLOWED_MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Only JPEG and PNG images are allowed")
+
+    photo = Photo(
+        user_id=current_user.id,
+        caption=caption.strip(),
+        mime_type=mime_type,
+        image_data=data,
+    )
+    db.add(photo)
+    db.commit()
+    db.refresh(photo)
+    PHOTOS_UPLOADED_TOTAL.inc()
+
+    if _wants_json(request):
+        return JSONResponse(
+            status_code=201,
+            content={
+                "id": photo.id,
+                "user_id": photo.user_id,
+                "caption": photo.caption,
+                "mime_type": photo.mime_type,
+            },
+        )
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.get("/photos/{photo_id}/image")
+def get_photo_image(photo_id: int, db: Session = Depends(get_db)):
+    photo = db.query(Photo).filter(Photo.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return Response(
+        content=photo.image_data,
+        media_type=photo.mime_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.post("/users/{target_user_id}/follow")
+def follow_user(
+    target_user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if target_user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot follow yourself")
+
+    target = db.query(User).filter(User.id == target_user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    existing = (
+        db.query(Follow)
+        .filter(Follow.follower_id == current_user.id, Follow.followee_id == target_user_id)
+        .first()
+    )
+    if not existing:
+        db.add(Follow(follower_id=current_user.id, followee_id=target_user_id))
+        db.commit()
+
+    if _wants_json(request):
+        return {"status": "following", "followee_id": target_user_id}
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/users/{target_user_id}/unfollow")
+def unfollow_user(
+    target_user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    (
+        db.query(Follow)
+        .filter(Follow.follower_id == current_user.id, Follow.followee_id == target_user_id)
+        .delete()
+    )
+    db.commit()
+
+    if _wants_json(request):
+        return {"status": "unfollowed", "followee_id": target_user_id}
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/photos/{photo_id}/like")
+def toggle_like(
+    photo_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    photo = db.query(Photo).filter(Photo.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+
+    existing = (
+        db.query(Like)
+        .filter(Like.user_id == current_user.id, Like.photo_id == photo_id)
+        .first()
+    )
+    if existing:
+        db.delete(existing)
+        liked = False
+    else:
+        db.add(Like(user_id=current_user.id, photo_id=photo_id))
+        liked = True
+    db.commit()
+
+    likes_count = db.query(Like).filter(Like.photo_id == photo_id).count()
+    if _wants_json(request):
+        return {"photo_id": photo_id, "liked": liked, "likes_count": likes_count}
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/photos/{photo_id}/comments")
+def add_comment(
+    photo_id: int,
+    request: Request,
+    content: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user),
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    photo = db.query(Photo).filter(Photo.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+
+    clean_content = content.strip()
+    if not clean_content:
+        raise HTTPException(status_code=400, detail="Comment cannot be empty")
+
+    comment = Comment(user_id=current_user.id, photo_id=photo_id, content=clean_content)
+    db.add(comment)
+    db.commit()
+    db.refresh(comment)
+
+    if _wants_json(request):
+        return JSONResponse(
+            status_code=201,
+            content={
+                "id": comment.id,
+                "photo_id": photo_id,
+                "author": current_user.username,
+                "content": comment.content,
+            },
+        )
+    return RedirectResponse(url="/", status_code=303)

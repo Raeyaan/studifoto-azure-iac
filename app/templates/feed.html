@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StudiFoto — Feed</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --primary: #2563eb; --border: #e2e8f0; --text: #0f172a; --muted: #64748b; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 0.85rem 1.5rem; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
+    header h1 { margin: 0; font-size: 1.35rem; color: var(--primary); }
+    .user-bar { display: flex; align-items: center; gap: 1rem; font-size: 0.9rem; }
+    .layout { max-width: 1040px; margin: 1.5rem auto; padding: 0 1rem; display: grid; grid-template-columns: 1fr 300px; gap: 1.5rem; }
+    @media (max-width: 768px) { .layout { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem; }
+    .btn { background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 0.5rem 0.9rem; font-weight: 600; cursor: pointer; font-size: 0.85rem; }
+    .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
+    .photo-card img { width: 100%; max-height: 520px; object-fit: contain; background: #0f172a; border-radius: 8px; margin: 0.75rem 0; }
+    .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.85rem; }
+    .actions { display: flex; align-items: center; gap: 0.75rem; margin: 0.5rem 0; }
+    .comments { border-top: 1px solid var(--border); margin-top: 0.75rem; padding-top: 0.75rem; font-size: 0.9rem; }
+    .comment-row { margin-bottom: 0.35rem; }
+    .user-row { display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+    input[type="text"], input[type="file"] { width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.65rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>StudiFoto</h1>
+    <div class="user-bar">
+      <span>Logged in as <strong>@{{ current_user.username }}</strong></span>
+      <code style="color: var(--muted);">{{ git_sha }}</code>
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" class="btn btn-outline">Log Out</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section>
+      <div class="card">
+        <h3 style="margin-top:0;">Upload a Photo (JPEG/PNG, max. 10 MB)</h3>
+        <form method="post" action="/photos" enctype="multipart/form-data">
+          <input type="file" name="file" accept="image/jpeg,image/png" required>
+          <input type="text" name="caption" placeholder="Write a caption...">
+          <button type="submit" class="btn">Upload Photo</button>
+        </form>
+      </div>
+
+      {% if photos %}
+        {% for photo in photos %}
+          <article class="card photo-card">
+            <div class="meta">
+              <strong>@{{ photo.author.username }}</strong>
+              <span>{{ photo.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+            </div>
+            <img src="/photos/{{ photo.id }}/image" alt="{{ photo.caption or 'Photo' }}" loading="lazy">
+            {% if photo.caption %}
+              <p style="margin: 0.25rem 0 0.5rem;"><strong>@{{ photo.author.username }}</strong> {{ photo.caption }}</p>
+            {% endif %}
+
+            <div class="actions">
+              <form method="post" action="/photos/{{ photo.id }}/like" style="margin:0;">
+                <button type="submit" class="btn {% if photo.id not in liked_photo_ids %}btn-outline{% endif %}">
+                  ♥ {{ photo.likes | length }} Like{% if (photo.likes | length) != 1 %}s{% endif %}
+                </button>
+              </form>
+            </div>
+
+            <div class="comments">
+              {% for comment in photo.comments %}
+                <div class="comment-row">
+                  <strong>@{{ comment.user.username }}:</strong> {{ comment.content }}
+                </div>
+              {% endfor %}
+              <form method="post" action="/photos/{{ photo.id }}/comments" style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+                <input type="text" name="content" placeholder="Add a comment..." required style="margin:0;">
+                <button type="submit" class="btn">Post</button>
+              </form>
+            </div>
+          </article>
+        {% endfor %}
+      {% else %}
+        <div class="card" style="text-align:center; color: var(--muted);">
+          No photos in your feed yet. Upload your first photo above or follow other users!
+        </div>
+      {% endif %}
+    </section>
+
+    <aside>
+      <div class="card">
+        <h3 style="margin-top:0;">Discover Users</h3>
+        {% if all_users %}
+          {% for u in all_users %}
+            <div class="user-row">
+              <span><strong>@{{ u.username }}</strong></span>
+              {% if u.id in followed_ids %}
+                <form method="post" action="/users/{{ u.id }}/unfollow" style="margin:0;">
+                  <button type="submit" class="btn btn-outline">Unfollow</button>
+                </form>
+              {% else %}
+                <form method="post" action="/users/{{ u.id }}/follow" style="margin:0;">
+                  <button type="submit" class="btn">Follow</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endfor %}
+        {% else %}
+          <p style="color: var(--muted); font-size: 0.9rem;">No other users registered yet.</p>
+        {% endif %}
+      </div>
+    </aside>
+  </main>
+</body>
+</html>
