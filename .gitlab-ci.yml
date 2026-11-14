@@ -118,30 +118,53 @@ deploy:
     - chmod 600 ~/.ssh/id_ed25519
     - echo -e "Host *\n\tStrictHostKeyChecking no\n\tUserKnownHostsFile /dev/null\n" > ~/.ssh/config
   script:
-    - echo "Waiting for VM SSH and Docker readiness at studi@${PUBLIC_IP}..."
+    - echo "Waiting for VM SSH readiness at studi@${PUBLIC_IP}..."
     - |
-      for i in $(seq 1 40); do
-        if ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=5 studi@${PUBLIC_IP} "sudo which docker && sudo docker compose version" >/dev/null 2>&1; then
-          echo "Docker and Docker Compose are ready on ${PUBLIC_IP}!"
+      for i in $(seq 1 30); do
+        if ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=5 studi@${PUBLIC_IP} "echo ok" >/dev/null 2>&1; then
+          echo "SSH reachable on ${PUBLIC_IP}!"
           break
         fi
-        echo "Waiting for cloud-init Docker installation ($i/40)..."
+        echo "Waiting for SSH ($i/30)..."
         sleep 10
       done
+    - echo "Waiting for cloud-init Docker and Docker Compose readiness..."
+    - |
+      READY=0
+      for i in $(seq 1 10); do
+        if ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=5 studi@${PUBLIC_IP} "sudo which docker && sudo docker compose version" >/dev/null 2>&1; then
+          echo "Docker and Docker Compose are ready on ${PUBLIC_IP}!"
+          READY=1
+          break
+        fi
+        echo "Waiting for cloud-init Docker installation ($i/10)..."
+        sleep 10
+      done
+      if [ "$READY" -ne 1 ]; then
+        echo "Docker or Docker Compose not yet ready from cloud-init; running fallback install..."
+        ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "
+          sudo apt-get update &&
+          sudo apt-get install -y docker.io curl ca-certificates &&
+          sudo mkdir -p /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins &&
+          sudo curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose &&
+          sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose &&
+          sudo cp /usr/local/lib/docker/cli-plugins/docker-compose /usr/libexec/docker/cli-plugins/docker-compose &&
+          sudo systemctl enable --now docker
+        "
+      fi
     - ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "sudo mkdir -p /opt/studifoto && sudo chown -R studi:studi /opt/studifoto"
     - scp -i ~/.ssh/id_ed25519 docker-compose.yml Dockerfile requirements.txt studi@${PUBLIC_IP}:/opt/studifoto/
     - scp -r -i ~/.ssh/id_ed25519 app studi@${PUBLIC_IP}:/opt/studifoto/
     - |
       ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "
-        cat <<EOF > /opt/studifoto/.env
-      APP_IMAGE=studifoto:${CI_COMMIT_SHORT_SHA}
-      GIT_SHA=${CI_COMMIT_SHORT_SHA}
-      APP_PORT=8000
-      POSTGRES_USER=studi
-      POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-studi}
-      POSTGRES_DB=studifoto
-      SESSION_SECRET=${SESSION_SECRET:-studifoto-prod-secret}
-      EOF
+        printf '%s\n' \
+          'APP_IMAGE=studifoto:${CI_COMMIT_SHORT_SHA}' \
+          'GIT_SHA=${CI_COMMIT_SHORT_SHA}' \
+          'APP_PORT=8000' \
+          'POSTGRES_USER=studi' \
+          'POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-studi}' \
+          'POSTGRES_DB=studifoto' \
+          'SESSION_SECRET=${SESSION_SECRET:-studifoto-prod-secret}' > /opt/studifoto/.env
         chmod 600 /opt/studifoto/.env
         cd /opt/studifoto
         sudo DOCKER_BUILDKIT=0 docker build --build-arg GIT_SHA=${CI_COMMIT_SHORT_SHA} -t studifoto:${CI_COMMIT_SHORT_SHA} .

@@ -7,7 +7,6 @@ packages:
   - curl
   - gnupg
   - docker.io
-  - docker-compose
 
 groups:
   - docker
@@ -17,11 +16,13 @@ system_info:
     groups: [docker]
 
 runcmd:
+  - apt-get install -y docker-compose-v2 || true
   - |
     if ! docker compose version >/dev/null 2>&1; then
-      mkdir -p /usr/local/lib/docker/cli-plugins
+      mkdir -p /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins
       curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
       chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      cp /usr/local/lib/docker/cli-plugins/docker-compose /usr/libexec/docker/cli-plugins/docker-compose
     fi
   - usermod -aG docker studi
   - systemctl enable docker
