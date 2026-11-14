@@ -45,5 +45,14 @@
 - Problem:  Pipeline #4185 red (AADSTS90061: Request to External OIDC endpoint failed) -> fixed in Issue #5 / MR !5.
 - MR:       !5
 
+## 2026-11-14 21:28 -- Issue #6: Switch Azure region to denmarkeast for Standard_B2s availability
+- Goal:     Resolve 409 SkuNotAvailable error for Standard_B2s during tofu_apply and ensure Docker Compose starts cleanly on Debian 13
+- AI:       Gemini -- "Check which allowed Azure for Students region has Standard_B2s capacity unrestricted and update variables.tf and cloud-init"
+- Result:   infra/variables.tf updated to denmarkeast; cloud-init/app.yaml and .gitlab-ci.yml deploy stage updated for Debian 13 docker-compose-v2
+- Review:   Verified via az rest Compute SKUs API that denmarkeast has zero restrictions for Standard_B2s and offers Debian 13 (13-gen2)
+- Decision: Deploy all Lab 1 resources in denmarkeast inside existing Resource Group Devops
+- Problem:  GermanyWestCentral returned 409 SkuNotAvailable capacity restriction for Standard_B2s -> switched var.location to denmarkeast
+- MR:       !6
+
 
 
