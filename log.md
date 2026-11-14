@@ -27,4 +27,14 @@
 - Problem:  Pipeline red (pytest ModuleNotFoundError for app) -> fixed in the same MR by invoking python -m pytest -v
 - MR:       !3
 
+## 2026-11-12 23:55 -- Issue #4: Generate StudiFoto app following the App Contract
+- Goal:     Generate the StudiFoto application (sign up/login, photo upload in PostgreSQL, follow/unfollow, feed, likes, comments) following the App Contract (/readyz, /metrics, JSON logs, env config)
+- AI:       Gemini -- "Generate the StudiFoto FastAPI app with PostgreSQL models, /readyz, /metrics, JSON logging, HTML templates, and pytest tests"
+- Result:   app/models.py, app/database.py, full app/main.py, app/templates/, and expanded tests/test_app.py generated
+- Review:   Checked that photo uploads enforce JPEG/PNG and max 10 MB limit, and verified all configuration comes from environment variables with no local disk state
+- Decision: Store uploaded image binaries in PostgreSQL BYTEA for the single-VM monolith
+- Problem:  SQLAlchemy 2.0 requires postgresql+psycopg:// for psycopg v3 -> normalized DATABASE_URL prefix in app/config.py
+- MR:       !4
+
+
 
