@@ -18,3 +18,13 @@
 - Problem:  Azure for Students policy blocked resources in austriaeast -> set var.location to germanywestcentral and verified with tofu plan
 - MR:       !2
 
+## 2026-11-12 23:10 -- Issue #3: CI/CD pipeline, Docker Compose and /healthz endpoint
+- Goal:     Set up the 5-stage GitLab pipeline (test, build, provision, deploy, verify) and /healthz endpoint returning the Git commit SHA (needed by the smoke test)
+- AI:       Gemini -- "Add a /healthz endpoint that returns the Git commit SHA and configure .gitlab-ci.yml with test, build, provision, deploy, and smoke stages"
+- Result:   .gitlab-ci.yml, Dockerfile, docker-compose.yml, app/main.py (/healthz), and tests/test_app.py generated
+- Review:   Removed hard-coded port, now read from APP_PORT; verified smoke stage runs curl -fsS "$URL/healthz" | grep "$CI_COMMIT_SHORT_SHA"
+- Decision: Pass SHA via Docker build arg GIT_SHA and authenticate CI to Azure via Managed Identity OIDC (ARM_USE_OIDC=true)
+- Problem:  Pipeline red (pytest ModuleNotFoundError for app) -> fixed in the same MR by invoking python -m pytest -v
+- MR:       !3
+
+
