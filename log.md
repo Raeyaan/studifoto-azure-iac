@@ -36,5 +36,14 @@
 - Problem:  SQLAlchemy 2.0 requires postgresql+psycopg:// for psycopg v3 -> normalized DATABASE_URL prefix in app/config.py
 - MR:       !4
 
+## 2026-11-14 21:02 -- Issue #5: Fix CI/CD Azure authentication and private registry deployment on main
+- Goal:     Fix the red main pipeline (#4184/#4185) so tofu_apply authenticates to Azure without external OIDC and deploy builds/starts the app on app-1 without requiring inbound access to the private FH GitLab registry.
+- AI:       Gemini -- "Update .gitlab-ci.yml so tofu_apply authenticates via Azure CLI and deploy copies the app context to app-1 via SCP to build and start Docker Compose"
+- Result:   Updated .gitlab-ci.yml (removed id_tokens OIDC, switched tofu_apply to mcr.microsoft.com/azure-cli with OpenTofu + AZURE_CLI_CACHE_B64, updated deploy to SCP build context and run docker build + docker compose up -d).
+- Review:   Confirmed gitlab.itplus.fh-joanneum.at resolves to internal IP 10.221.24.21 (unreachable from Azure AD for OIDC and unreachable from the Azure VM for registry pulls). Verified DOCKER_BUILDKIT=0 works cleanly on Debian docker.io without buildx.
+- Decision: Use Azure CLI token-cache authentication (use_cli = true) for OpenTofu in CI since FH JOANNEUM's student tenant restricts App Registrations (allowedToCreateApps=false) and OIDC issuer URLs are intranet-only.
+- Problem:  Pipeline #4185 red (AADSTS90061: Request to External OIDC endpoint failed) -> fixed in Issue #5 / MR !5.
+- MR:       !5
+
 
 

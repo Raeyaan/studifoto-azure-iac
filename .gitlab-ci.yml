@@ -49,9 +49,6 @@ tofu_plan:
   image:
     name: ghcr.io/opentofu/opentofu:1.8
     entrypoint: [""]
-  id_tokens:
-    ARM_OIDC_TOKEN:
-      aud: api://AzureADTokenExchange
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
@@ -63,15 +60,32 @@ tofu_plan:
 tofu_apply:
   stage: provision
   image:
-    name: ghcr.io/opentofu/opentofu:1.8
+    name: mcr.microsoft.com/azure-cli:2.79.0
     entrypoint: [""]
-  id_tokens:
-    ARM_OIDC_TOKEN:
-      aud: api://AzureADTokenExchange
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
-    - RUNNER_IP=$(wget -qO- https://api.ipify.org || wget -qO- https://ifconfig.me/ip || echo "")
+    - export HOME=/root
+    - export AZURE_CONFIG_DIR=/root/.azure
+    - |
+      python3 -c '
+      import base64, io, os, tarfile, urllib.request, zipfile
+      os.makedirs("/root/.azure", exist_ok=True)
+      raw = base64.b64decode(os.environ["AZURE_CLI_CACHE_B64"])
+      with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
+          tf.extractall("/root/.azure")
+      urllib.request.urlretrieve(
+          "https://github.com/opentofu/opentofu/releases/download/v1.8.8/tofu_1.8.8_linux_amd64.zip",
+          "/tmp/tofu.zip",
+      )
+      with zipfile.ZipFile("/tmp/tofu.zip") as zf:
+          zf.extract("tofu", "/usr/local/bin")
+      os.chmod("/usr/local/bin/tofu", 0o755)
+      '
+    - az account set --subscription "$ARM_SUBSCRIPTION_ID"
+    - az account show --query "{id:id,name:name,user:user.name}" -o json
+    - az account get-access-token --query "{expiresOn:expiresOn,tokenType:tokenType}" -o json
+    - RUNNER_IP=$(python3 -c "import urllib.request; print(urllib.request.urlopen('https://api.ipify.org', timeout=10).read().decode().strip())" || echo "")
     - |
       if [ -n "$RUNNER_IP" ]; then
         export TF_VAR_fh_network_cidrs="[\"193.170.32.0/21\",\"${RUNNER_IP}/32\"]"
@@ -115,11 +129,12 @@ deploy:
         sleep 10
       done
     - ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "sudo mkdir -p /opt/studifoto && sudo chown -R studi:studi /opt/studifoto"
-    - scp -i ~/.ssh/id_ed25519 docker-compose.yml studi@${PUBLIC_IP}:/opt/studifoto/docker-compose.yml
+    - scp -i ~/.ssh/id_ed25519 docker-compose.yml Dockerfile requirements.txt studi@${PUBLIC_IP}:/opt/studifoto/
+    - scp -r -i ~/.ssh/id_ed25519 app studi@${PUBLIC_IP}:/opt/studifoto/
     - |
       ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "
         cat <<EOF > /opt/studifoto/.env
-      APP_IMAGE=${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}
+      APP_IMAGE=studifoto:${CI_COMMIT_SHORT_SHA}
       GIT_SHA=${CI_COMMIT_SHORT_SHA}
       APP_PORT=8000
       POSTGRES_USER=studi
@@ -128,10 +143,9 @@ deploy:
       SESSION_SECRET=${SESSION_SECRET:-studifoto-prod-secret}
       EOF
         chmod 600 /opt/studifoto/.env
-        echo '${CI_REGISTRY_PASSWORD}' | sudo docker login -u '${CI_REGISTRY_USER}' --password-stdin '${CI_REGISTRY}'
         cd /opt/studifoto
-        sudo docker compose --env-file .env pull
-        sudo docker compose --env-file .env up -d --remove-orphans
+        sudo DOCKER_BUILDKIT=0 docker build --build-arg GIT_SHA=${CI_COMMIT_SHORT_SHA} -t studifoto:${CI_COMMIT_SHORT_SHA} .
+        sudo docker compose --env-file .env up -d --no-build --remove-orphans
       "
 
 smoke:
