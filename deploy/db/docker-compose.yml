@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-studi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studi}
+      POSTGRES_DB: ${POSTGRES_DB:-studifoto}
+    volumes:
+      - /mnt/pgdata/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-studi} -d $${POSTGRES_DB:-studifoto}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

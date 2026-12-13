@@ -16,14 +16,20 @@ variable "subscription_id" {
   default     = ""
 }
 
+variable "app_count" {
+  description = "Number of stateless StudiFoto app server VMs"
+  type        = number
+  default     = 2
+}
+
 variable "ssh_public_key" {
-  description = "SSH public key for the studi admin user on the VM"
+  description = "SSH public key for the studi admin user on all VMs"
   type        = string
   default     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderForLocalPlanOnly studi@studifoto"
 }
 
 variable "fh_network_cidrs" {
-  description = "CIDR blocks allowed to access TCP port 22 (SSH) - FH JOANNEUM network and CI runner"
+  description = "CIDR blocks allowed to access TCP port 22 (SSH) on the HAProxy jump host (FH JOANNEUM network and CI runner)"
   type        = list(string)
   default = [
     "193.170.32.0/21"

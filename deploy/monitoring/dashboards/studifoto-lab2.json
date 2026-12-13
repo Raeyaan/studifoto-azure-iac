@@ -1,0 +1,112 @@
+{
+  "uid": "studifoto-lab2",
+  "title": "StudiFoto — Lab 2 Load Balancer & Stateless Overview",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Requests / sec per App Instance",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (app_instance) (rate(studifoto_http_requests_total{endpoint!=\"/metrics\",endpoint!=\"/readyz\"}[30s]))",
+          "legendFormat": "{{app_instance}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 2,
+      "type": "bargauge",
+      "title": "Total Requests per Instance (Last 15m)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (app_instance) (increase(studifoto_http_requests_total{endpoint!=\"/metrics\",endpoint!=\"/readyz\"}[15m]))",
+          "legendFormat": "{{app_instance}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Unexpected Logouts (Session Misses / sec)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (app_instance, backend) (rate(studifoto_session_misses_total[30s]))",
+          "legendFormat": "{{app_instance}} ({{backend}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Cumulative Session Misses (Random Logouts)",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(studifoto_session_misses_total) or vector(0)",
+          "legendFormat": "Session Misses"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "HAProxy Active Backends UP",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "haproxy_backend_active_servers{proxy=\"app\"}",
+          "legendFormat": "UP servers"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP 5xx & 401 Error Rate (%)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (sum(rate(studifoto_http_requests_total{status=~\"5..|401\"}[30s])) or vector(0)) / clamp_min(sum(rate(studifoto_http_requests_total{endpoint!=\"/metrics\",endpoint!=\"/readyz\"}[30s])), 0.001)",
+          "legendFormat": "Error Rate %"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Request Latency p95 (ms) per Instance",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le, app_instance) (rate(studifoto_http_request_duration_seconds_bucket{endpoint!=\"/metrics\",endpoint!=\"/readyz\"}[1m])))",
+          "legendFormat": "p95 {{app_instance}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    }
+  ]
+}
