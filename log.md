@@ -162,6 +162,16 @@
 - Problem:  Flushing Photo(image_key=None) before blob upload would violate NOT NULL after Contract -> refactored POST /photos to upload with uuid4().hex.<ext> first and insert a complete row
 - MR:       !18
 
+## 2026-12-13 23:55 -- Issue #19: Document Lab 3 ADR (Photos in PostgreSQL vs. object storage), measurements, and updated architecture
+- Goal:     Record all Lab 3 measurements (before/after DB size, anonymous access rejection, zero-key RBAC audit, k6 live migration under load, Prometheus db->blob transition), write ADR 002, update architecture and README, and tag release v3.0.0
+- AI:       Gemini -- "Draft docs/adr/002-photos-in-postgresql-vs-object-storage.md and docs/measurements-lab3.md from our recorded Lab 3 outputs and update docs/architecture.md and README.md"
+- Result:   Created docs/adr/002-photos-in-postgresql-vs-object-storage.md and docs/measurements-lab3.md; updated docs/architecture.md and README.md
+- Review:   Cross-checked every table number against live db-1, mon-1, and k6 outputs (photos table 11 MB -> 96 kB [-99.12%], total DB 18 MB -> 8,063 kB [-57.2%], k6 migration 0.00% errors across 1,270 requests, anonymous blob GET 409 PublicAccessNotPermitted, post-Contract 6/6 live checks passing)
+- Decision: Keep private Azure Blob Storage with User-Assigned Managed Identity, 5-minute User Delegation SAS redirects, and shared_access_key_enabled=false as the final Lab 3 baseline and tag release v3.0.0 after merge
+- Problem:  None
+- MR:       !19
+
+
 
 
 

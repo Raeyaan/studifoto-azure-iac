@@ -118,3 +118,33 @@ flowchart LR
   - Default deny (`4096`) blocks all other inbound flows.
 - **Database persistence:** PostgreSQL stores its data directory on an external 32 GB `StandardSSD_LRS` Managed Disk (`db-1-datadisk`) mounted idempotently at `/mnt/pgdata/postgres`, so database data survives recreating `db-1`.
 - **Stateless sessions & load balancing:** Sessions live in Redis (`redis-1`), sticky sessions are disabled, and HAProxy uses `balance leastconn` with `/readyz` health checks. See [ADR 001](adr/001-sticky-sessions-vs-session-store.md) and [Lab 2 Measurements](measurements-lab2.md).
+
+---
+
+## 6. Lab 3 Architecture — Private Azure Blob Storage, Managed Identity & Parallel Change
+
+Lab 3 separates binary photo storage from relational metadata by offloading all JPEG/PNG payloads to a private Azure Storage Account (`studifotoshahid`, container `photos`) while keeping PostgreSQL on `db-1` strictly for metadata (`photos.image_key VARCHAR(255) NOT NULL`).
+
+```mermaid
+flowchart LR
+    Users["Users / k6 (Internet)"] -->|"1. HTTP :80 (API, Feed, /photos/:id/image -> 302 SAS)"| LB["lb-1 (HAProxy)<br/>asg-edge | 10.0.0.10"]
+    Users -->|"2. HTTPS :443 (5-min Read-Only User Delegation SAS)"| BLOB[("Azure Blob Storage<br/>studifotoshahid / photos<br/>Public Access: OFF<br/>Shared Keys: OFF")]
+
+    subgraph VNet["Azure VNet 10.0.0.0/16 — Subnet 10.0.0.0/24 (DevOps-Shahid)"]
+        LB -->|"HTTP :8080 (check /readyz)"| APP1["studifoto-app-1<br/>asg-app | 10.0.0.11<br/>MI: studifoto-app-identity"]
+        LB -->|"HTTP :8080 (check /readyz)"| APP2["studifoto-app-2<br/>asg-app | 10.0.0.12<br/>MI: studifoto-app-identity"]
+
+        APP1 & APP2 -->|"TCP :5432 (metadata only)"| DB["db-1 (PostgreSQL 16)<br/>asg-data | 10.0.0.21<br/>Managed Disk /mnt/pgdata"]
+        APP1 & APP2 -->|"TCP :6379 (sessions)"| REDIS["redis-1 (Redis 7)<br/>asg-data | 10.0.0.22"]
+
+        MON["mon-1 (Prometheus + Grafana)<br/>asg-mon | 10.0.0.31"] -->|"Scrape :8080/metrics<br/>(studifoto_photo_reads_total)"| APP1 & APP2
+        MON -->|"Scrape :8404/metrics"| LB
+    end
+
+    APP1 & APP2 -->|"HTTPS :443 (Entra ID MI — Upload & User Delegation Key)"| BLOB
+```
+
+### Key Lab 3 Design Properties
+- **Zero static storage secrets:** `studifotoshahid` enforces `allow_nested_items_to_be_public = false`, `shared_access_key_enabled = false`, and `default_to_oauth_authentication = true`. Both app VMs use a User-Assigned Managed Identity (`studifoto-app-identity`) with least-privilege RBAC (`Storage Blob Data Contributor`).
+- **Direct client downloads via User Delegation SAS:** `GET /photos/{id}/image` returns `HTTP 302` to a 5-minute read-only SAS URL signed with a cached Entra ID User Delegation Key, taking multi-megabyte image transfers completely off PostgreSQL, `studifoto-app-1/2`, and HAProxy.
+- **Zero-downtime Parallel Change (Expand -> Migrate -> Contract):** Completed across separate CI/CD deployments (MRs !15, !17, !18) with `0.00%` errors under live `k6` load, followed by `DROP COLUMN image_data` and `VACUUM FULL` reducing the `photos` table by **99.12%** (`11 MB` -> `96 kB`). See [ADR 002](adr/002-photos-in-postgresql-vs-object-storage.md) and [Lab 3 Measurements](measurements-lab3.md).
