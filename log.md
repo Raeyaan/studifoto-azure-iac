@@ -153,6 +153,16 @@
 - Problem:  deploy/ci_deploy.sh originally only SCPed app/ (not scripts/) to app VMs -> updated SCP list alongside Dockerfile COPY scripts/ so CI image builds succeed cleanly
 - MR:       !17
 
+## 2026-12-13 23:44 -- Issue #18: Parallel Change Phase 3 (Contract) — remove image_data from app and add guarded DROP COLUMN + VACUUM FULL script
+- Goal:     Complete the Parallel Change Contract phase after live migration achieved 0.00% errors and 0 unmigrated rows: remove image_data from ORM/endpoints, enforce image_key NOT NULL, deploy Contract app to both VMs, then drop image_data and reclaim space with VACUUM FULL
+- AI:       Gemini -- "Remove image_data from app/models.py and app/main.py, generate UUID blob keys before DB insert so image_key is strictly NOT NULL, add scripts/contract_drop_image_data.sql with an unmigrated-row guard and VACUUM FULL, and update tests/test_app.py"
+- Result:   Updated app/models.py, app/main.py, tests/test_app.py (7 tests passing); added scripts/contract_drop_image_data.sql; prior Phase 2 live migration under 90s k6 load recorded 0.00% errors (727/727 checks, 0/1,270 HTTP failures, 180 db -> 543 blob reads, 78/78 rows migrated)
+- Review:   Verified Contract app never references image_data so it deploys cleanly BEFORE ALTER TABLE DROP COLUMN image_data runs on db-1, and confirmed uploading the blob with a UUID key before DB INSERT avoids holding DB transactions open during network I/O
+- Decision: Generate UUID-based image_key before INSERT instead of flushing a NULL image_key first so NOT NULL holds strictly in both SQLAlchemy and PostgreSQL
+- Problem:  Flushing Photo(image_key=None) before blob upload would violate NOT NULL after Contract -> refactored POST /photos to upload with uuid4().hex.<ext> first and insert a complete row
+- MR:       !18
+
+
 
 
 

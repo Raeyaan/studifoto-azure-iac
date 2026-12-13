@@ -230,10 +230,14 @@ def test_rejects_non_image_upload():
         assert bad.status_code == 400
 
 
-def test_expand_phase_blob_upload_sas_redirect_and_db_fallback(monkeypatch):
+def test_contract_phase_blob_only_storage_and_sas_redirect():
     class FakeSasStore(MemoryBlobPhotoStore):
         def generate_read_sas_url(self, key: str, ttl_minutes: int = 5):
             return f"https://studifotoshahid.blob.core.windows.net/photos/{key}?sig=fakesas"
+
+    # Contract invariant: image_data removed from ORM model, image_key strictly non-null
+    assert not hasattr(Photo, "image_data")
+    assert Photo.image_key.nullable is False
 
     store = FakeSasStore()
     set_photo_store(store)
@@ -244,45 +248,26 @@ def test_expand_phase_blob_upload_sas_redirect_and_db_fallback(monkeypatch):
             "/signup", data={"username": "charlie", "password": "password123"}, headers=headers
         )
         assert r.status_code == 201
-        user_id = r.json()["id"]
 
-        # 1. Insert a legacy photo directly into DB image_data (image_key=None) -> read falls back to DB
-        db = get_session_factory()()
-        legacy = Photo(
-            user_id=user_id,
-            caption="Legacy DB photo",
-            mime_type="image/png",
-            image_data=VALID_PNG,
-            image_key=None,
-        )
-        db.add(legacy)
-        db.commit()
-        legacy_id = legacy.id
-        db.close()
-
-        leg_resp = client.get(f"/photos/{legacy_id}/image", follow_redirects=False)
-        assert leg_resp.status_code == 200
-        assert leg_resp.headers["X-Photo-Source"] == "db"
-        assert leg_resp.content == VALID_PNG
-
-        # 2. Upload a new photo -> written to Blob Storage (image_data is None, image_key populated)
+        # Upload a photo -> uploaded to Blob Storage first, then metadata row inserted with image_key
         up = client.post(
             "/photos",
-            data={"caption": "Blob photo"},
+            data={"caption": "Contract blob photo"},
             files={"file": ("new.png", io.BytesIO(VALID_PNG), "image/png")},
             headers=headers,
         )
         assert up.status_code == 201
         new_id = up.json()["id"]
-        assert up.json()["image_key"] == f"{new_id}.png"
+        image_key = up.json()["image_key"]
+        assert image_key.endswith(".png")
+        assert len(image_key) > 4
 
-        # 3. Reading new photo returns 302 User Delegation SAS redirect with X-Photo-Source: blob
+        # Reading photo returns 302 User Delegation SAS redirect with X-Photo-Source: blob
         blob_resp = client.get(f"/photos/{new_id}/image", follow_redirects=False)
         assert blob_resp.status_code == 302
         assert blob_resp.headers["X-Photo-Source"] == "blob"
-        assert f"/photos/{new_id}.png?sig=fakesas" in blob_resp.headers["location"]
+        assert f"/photos/{image_key}?sig=fakesas" in blob_resp.headers["location"]
 
-        # 4. Verify Prometheus tracks both db and blob photo reads
+        # Verify Prometheus records blob reads
         metrics = client.get("/metrics").text
-        assert 'studifoto_photo_reads_total{app_instance="app-test",source="db"}' in metrics
         assert 'studifoto_photo_reads_total{app_instance="app-test",source="blob"}' in metrics
