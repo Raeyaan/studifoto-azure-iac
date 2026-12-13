@@ -12,10 +12,10 @@ StudiFoto is a web application for uploading photos, following other users, liki
 - [`infra/`](infra/) — OpenTofu configuration (`azurerm` with `storage_use_azuread = true`) for VNet, subnet, ASGs, NSG, 6 `Standard_B2s` Debian 13 VMs (`lb-1`, `studifoto-app-1/2`, `db-1` + 32 GB Managed Disk, `redis-1`, `mon-1`), User-Assigned Managed Identity (`studifoto-app-identity`), and private Azure Storage Account (`studifotoshahid`).
 - [`cloud-init/`](cloud-init/) — Cloud-init scripts for Docker/Compose (`app.yaml`) and idempotent Managed Disk mounting (`db.yaml`).
 - [`deploy/`](deploy/) — Per-tier Docker Compose manifests (`db/`, `redis/`, `app/`, `lb/`, `monitoring/`), HAProxy config renderer, pre-provisioned Grafana dashboard (including `blob` vs. `db` read transition panels), runtime switches (`lab2.env`), and `ssh -J` deployment script (`ci_deploy.sh`).
-- [`app/`](app/) — StudiFoto web application (FastAPI + PostgreSQL metadata + Redis sessions + Azure Blob Storage with User Delegation SAS + Prometheus metrics).
+- [`app/`](app/) — StudiFoto web application (FastAPI + PostgreSQL metadata + Redis sessions & feed cache-aside + Azure Blob Storage with User Delegation SAS + Prometheus metrics).
 - [`scripts/`](scripts/) — Parallel Change migration tooling (`migrate_photos.py` for idempotent batch migration and `contract_drop_image_data.sql` for guarded `DROP COLUMN` + `VACUUM FULL`).
 - [`tests/`](tests/) — Automated unit and endpoint tests (`pytest`).
-- [`loadtest/`](loadtest/) — Reproducible `k6` failover (`k6_failover.js`), load-balancer comparison (`k6_lb_compare.js`), and live migration (`k6_migration.js`) scripts.
+- [`loadtest/`](loadtest/) — Reproducible `k6` failover (`k6_failover.js`), load-balancer comparison (`k6_lb_compare.js`), live migration (`k6_migration.js`), and Redis feed-cache benchmark (`k6_feed_cache.js`) scripts.
 - [`.gitlab-ci.yml`](.gitlab-ci.yml) — 5-stage CI/CD pipeline (`test` -> `build` -> `provision` -> `deploy` -> `verify`).
 - [`log.md`](log.md) — Traceability log updated with every Merge Request.
 

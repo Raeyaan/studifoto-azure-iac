@@ -180,6 +180,16 @@
 - Problem:  None
 - MR:       !20
 
+## 2026-12-14 00:25 -- Issue #21: Fix cold-start Redis feed cache version default and document bonus benchmark results
+- Goal:     Fix the cold-start cache invalidation bug caught by live post-deploy verification, add a cold-start regression test, document the uncached vs cached k6 benchmark in docs/measurements-lab3.md and README.md, and tag release v3.1.0
+- AI:       Gemini -- "Change RedisFeedCache._current_version() default from '1' to '0', add a cold-start invalidation regression test in tests/test_app.py, and record the k6 feed cache benchmark (+81.6% throughput, -65.9% p95 latency) in docs/measurements-lab3.md"
+- Result:   Updated app/cache.py, tests/test_app.py (8 tests passing including cold-start regression), docs/measurements-lab3.md, and README.md
+- Review:   Confirmed uncached k6 baseline (43.47 req/s, avg 175.66 ms, p95 312.98 ms) vs Redis cached run (78.94 req/s, avg 74.55 ms, p95 106.67 ms, 1,599/1,599 cache hits, 0.00% errors) and verified cold-start INCR transitions version 0 -> 1 immediately
+- Decision: Default missing Redis generation key to '0' so the very first INCR guarantees version '1' and never collides with pre-invalidation cached entries
+- Problem:  Live verification on MR !20 detected X-Feed-Cache=hit after the first POST /photos/{id}/like because Redis INCR on a non-existent key creates value '1' while _current_version() also defaulted to '1' -> fixed default to '0' and added cold-start regression test
+- MR:       !21
+
+
 
 
 
