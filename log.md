@@ -81,5 +81,14 @@
 - Problem:  Azure NSG rules reject multiple destination ASG IDs in a single rule -> split Allow-SSH-22-Edge into three per-layer rules (asg-app, asg-data, asg-mon) and named new count=2 app VMs studifoto-app-1/2 to avoid 409 conflicts while replacing the Day 1 app-1 VM
 - MR:       !9
 
+## 2026-12-13 21:33 -- Issue #10: Step 3 & Step 4 experiments (in-RAM random logout and HAProxy sticky sessions)
+- Goal:     Reproduce the random logout problem with in-RAM sessions (Step 3), then enable HAProxy cookie-based sticky sessions (SRVID) via CI/CD to test what happens when app-1 stops (Step 4)
+- AI:       Gemini -- "Toggle STICKY_SESSIONS=on in deploy/lab2.env to enable HAProxy SRVID cookie affinity for the Step 4 experiment"
+- Result:   Updated deploy/lab2.env (STICKY_SESSIONS=on); Step 3 run against 52.236.142.103 confirmed 5/10 requests logged out with HTTP 401 when hitting the opposite instance (app-1 vs app-2)
+- Review:   Verified Prometheus on mon-1 recorded the session misses (studifoto_session_misses_total) and Grafana auto-loaded the Lab 2 dashboard; next we will test stopping studifoto-app-1 under sticky sessions
+- Decision: Keep SESSION_BACKEND=memory for Step 4 only to demonstrate why sticky sessions still fail on instance loss, before migrating to Redis in Issue #11
+- Problem:  None during config toggle; random logouts on Step 3 occurred exactly as predicted (50% failure rate across 2 instances)
+- MR:       !10
+
 
 
