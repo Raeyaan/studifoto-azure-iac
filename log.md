@@ -144,5 +144,15 @@
 - Problem:  Pipeline #8873 failed polling the newly created storage account data plane with key-based auth (403 KeyBasedAuthenticationNotPermitted) -> resolved with storage_use_azuread = true
 - MR:       !16
 
+## 2026-12-13 23:32 -- Issue #17: Parallel Change Phase 2 (Migrate) — idempotent batch migration script, k6 load test, and Grafana panels
+- Goal:     Add an idempotent, resumable photo migration script (PostgreSQL BYTEA -> Azure Blob Storage via Managed Identity), a k6 load test verifying < 1% errors during live migration, and Grafana panels visualizing the db -> blob read transition
+- AI:       Gemini -- "Write scripts/migrate_photos.py for idempotent batch migration using DefaultAzureCredential, add loadtest/k6_migration.js to verify reads and uploads under load, package scripts/ into the Docker image, and add studifoto_photo_reads_total panels to Grafana"
+- Result:   Created scripts/migrate_photos.py and loadtest/k6_migration.js; updated Dockerfile, deploy/ci_deploy.sh, and deploy/monitoring/dashboards/studifoto-lab2.json
+- Review:   Verified migrate_photos.py uploads blobs with overwrite=True before updating photos.image_key per batch so aborting mid-run leaves zero broken reads, and confirmed deploy/ci_deploy.sh copies scripts/ to both app VMs before docker build
+- Decision: Use batch_size=25 and support --max-batches so we can prove safe abort-and-resume during the live k6 run before finishing all remaining rows
+- Problem:  deploy/ci_deploy.sh originally only SCPed app/ (not scripts/) to app VMs -> updated SCP list alongside Dockerfile COPY scripts/ so CI image builds succeed cleanly
+- MR:       !17
+
+
 
 
