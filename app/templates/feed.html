@@ -30,7 +30,7 @@
     <h1>StudiFoto</h1>
     <div class="user-bar">
       <span>Logged in as <strong>@{{ current_user.username }}</strong></span>
-      <code style="color: var(--muted);">{{ git_sha }}</code>
+      <code style="color: var(--muted);">{{ instance_id }} • {{ git_sha }}</code>
       <form method="post" action="/logout" style="margin:0;">
         <button type="submit" class="btn btn-outline">Log Out</button>
       </form>

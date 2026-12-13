@@ -13,7 +13,6 @@ from typing import Optional
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from itsdangerous import BadSignature, URLSafeTimedSerializer
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
@@ -21,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import Base, get_db, get_engine
 from app.models import Comment, Follow, Like, Photo, User
+from app.sessions import get_session_store
 
 
 class JsonFormatter(logging.Formatter):
@@ -33,6 +33,8 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
             "git_sha": settings.git_sha,
+            "instance": settings.instance_id,
+            "session_backend": settings.session_backend,
         }
         for extra_key in ("method", "path", "status_code", "duration_ms", "user_id"):
             if hasattr(record, extra_key):
@@ -59,12 +61,12 @@ logger = configure_logging()
 HTTP_REQUESTS_TOTAL = Counter(
     "studifoto_http_requests_total",
     "Total HTTP requests handled by StudiFoto",
-    ["method", "endpoint", "status"],
+    ["method", "endpoint", "status", "app_instance"],
 )
 HTTP_REQUEST_DURATION_SECONDS = Histogram(
     "studifoto_http_request_duration_seconds",
     "HTTP request latency in seconds",
-    ["method", "endpoint"],
+    ["method", "endpoint", "app_instance"],
 )
 PHOTOS_UPLOADED_TOTAL = Counter(
     "studifoto_photos_uploaded_total",
@@ -73,6 +75,16 @@ PHOTOS_UPLOADED_TOTAL = Counter(
 USERS_REGISTERED_TOTAL = Counter(
     "studifoto_users_registered_total",
     "Total users registered on StudiFoto",
+)
+SESSION_MISSES_TOTAL = Counter(
+    "studifoto_session_misses_total",
+    "Requests carrying a session cookie that was not found in the session store (unexpected logout)",
+    ["app_instance", "backend"],
+)
+LOGINS_TOTAL = Counter(
+    "studifoto_logins_total",
+    "Total successful logins and signups creating sessions",
+    ["app_instance", "backend"],
 )
 
 
@@ -96,10 +108,6 @@ JPEG_MAGIC = b"\xff\xd8\xff"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def _get_serializer() -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(settings.session_secret, salt="studifoto-session")
-
-
 def hash_password(password: str, salt: Optional[str] = None) -> str:
     if salt is None:
         salt = secrets.token_hex(16)
@@ -117,13 +125,29 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> Optional[User]:
-    token = request.cookies.get("studifoto_session")
-    if not token:
+    sid = request.cookies.get("studifoto_session")
+    if not sid:
         return None
     try:
-        data = _get_serializer().loads(token, max_age=86400 * 7)
+        data = get_session_store().get(sid)
+    except Exception as exc:
+        logger.error(f"Session lookup error ({settings.session_backend}): {exc}")
+        SESSION_MISSES_TOTAL.labels(
+            app_instance=settings.instance_id, backend=settings.session_backend
+        ).inc()
+        return None
+    if not data:
+        SESSION_MISSES_TOTAL.labels(
+            app_instance=settings.instance_id, backend=settings.session_backend
+        ).inc()
+        logger.warning(
+            f"Session miss on {settings.instance_id} (backend={settings.session_backend})",
+            extra={"path": request.url.path},
+        )
+        return None
+    try:
         user_id = int(data.get("uid"))
-    except (BadSignature, ValueError, TypeError):
+    except (ValueError, TypeError):
         return None
     return db.query(User).filter(User.id == user_id).first()
 
@@ -149,12 +173,16 @@ async def metrics_and_logging_middleware(request: Request, call_next):
     elif path.startswith("/users/") and (path.endswith("/follow") or path.endswith("/unfollow")):
         metric_path = "/users/{id}/follow"
 
+    inst = settings.instance_id
     HTTP_REQUESTS_TOTAL.labels(
-        method=request.method, endpoint=metric_path, status=str(response.status_code)
+        method=request.method, endpoint=metric_path, status=str(response.status_code), app_instance=inst
     ).inc()
-    HTTP_REQUEST_DURATION_SECONDS.labels(method=request.method, endpoint=metric_path).observe(
-        duration
-    )
+    HTTP_REQUEST_DURATION_SECONDS.labels(
+        method=request.method, endpoint=metric_path, app_instance=inst
+    ).observe(duration)
+
+    response.headers["X-App-Instance"] = inst
+    response.headers["X-Session-Backend"] = settings.session_backend
 
     logger.info(
         f"{request.method} {path} -> {response.status_code}",
@@ -179,6 +207,8 @@ def healthz():
         "status": "ok",
         "git_sha": settings.git_sha,
         "commit": settings.git_sha,
+        "instance": settings.instance_id,
+        "session_backend": settings.session_backend,
     }
 
 
@@ -186,13 +216,39 @@ def healthz():
 def readyz(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
-        return {"status": "ready", "database": "connected", "git_sha": settings.git_sha}
     except Exception as exc:
-        logger.error(f"Readiness check failed: {exc}")
+        logger.error(f"Readiness check failed (database): {exc}")
         return JSONResponse(
             status_code=503,
-            content={"status": "not_ready", "error": str(exc)},
+            content={"status": "not_ready", "database": "disconnected", "error": str(exc)},
         )
+
+    redis_state = "not_configured"
+    if settings.session_backend == "redis":
+        try:
+            if not get_session_store().ping():
+                raise RuntimeError("Redis ping returned False")
+            redis_state = "connected"
+        except Exception as exc:
+            logger.error(f"Readiness check failed (redis): {exc}")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "database": "connected",
+                    "redis": "disconnected",
+                    "error": str(exc),
+                },
+            )
+
+    return {
+        "status": "ready",
+        "database": "connected",
+        "redis": redis_state,
+        "session_backend": settings.session_backend,
+        "instance": settings.instance_id,
+        "git_sha": settings.git_sha,
+    }
 
 
 @app.get("/metrics")
@@ -212,7 +268,7 @@ def login_page(request: Request, error: Optional[str] = None, user: Optional[Use
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"error": error, "git_sha": settings.git_sha},
+        {"error": error, "git_sha": settings.git_sha, "instance_id": settings.instance_id},
     )
 
 
@@ -245,7 +301,8 @@ def signup(
     db.refresh(new_user)
     USERS_REGISTERED_TOTAL.inc()
 
-    token = _get_serializer().dumps({"uid": new_user.id, "username": new_user.username})
+    sid = get_session_store().create({"uid": new_user.id, "username": new_user.username})
+    LOGINS_TOTAL.labels(app_instance=settings.instance_id, backend=settings.session_backend).inc()
     if _wants_json(request):
         resp = JSONResponse(
             status_code=201,
@@ -253,7 +310,13 @@ def signup(
         )
     else:
         resp = RedirectResponse(url="/", status_code=303)
-    resp.set_cookie("studifoto_session", token, httponly=True, samesite="lax", max_age=86400 * 7)
+    resp.set_cookie(
+        "studifoto_session",
+        sid,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.session_ttl_seconds,
+    )
     return resp
 
 
@@ -271,17 +334,30 @@ def login(
             raise HTTPException(status_code=401, detail="Invalid credentials")
         return RedirectResponse(url="/login?error=Invalid+username+or+password", status_code=303)
 
-    token = _get_serializer().dumps({"uid": user.id, "username": user.username})
+    sid = get_session_store().create({"uid": user.id, "username": user.username})
+    LOGINS_TOTAL.labels(app_instance=settings.instance_id, backend=settings.session_backend).inc()
     if _wants_json(request):
         resp = JSONResponse(content={"id": user.id, "username": user.username})
     else:
         resp = RedirectResponse(url="/", status_code=303)
-    resp.set_cookie("studifoto_session", token, httponly=True, samesite="lax", max_age=86400 * 7)
+    resp.set_cookie(
+        "studifoto_session",
+        sid,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.session_ttl_seconds,
+    )
     return resp
 
 
 @app.post("/logout")
-def logout():
+def logout(request: Request):
+    sid = request.cookies.get("studifoto_session")
+    if sid:
+        try:
+            get_session_store().delete(sid)
+        except Exception as exc:
+            logger.warning(f"Session delete failed on logout: {exc}")
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie("studifoto_session")
     return resp
@@ -299,6 +375,8 @@ def feed(
     current_user: Optional[User] = Depends(get_current_user),
 ):
     if not current_user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Authentication required")
         return RedirectResponse(url="/login", status_code=303)
 
     followed_rows = (
@@ -362,6 +440,7 @@ def feed(
             "followed_ids": followed_ids,
             "liked_photo_ids": liked_photo_ids,
             "git_sha": settings.git_sha,
+            "instance_id": settings.instance_id,
         },
     )
 
