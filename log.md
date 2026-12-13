@@ -63,5 +63,14 @@
 - Problem:  Initial deployment targeted the wrong directory (FH JOANNEUM / Azure for Students) -> re-provisioned cleanly via IaC in FH JOANNEUM Gesellschaft mbH / DevOps-Shahid
 - MR:       !7
 
+## 2026-12-13 21:12 -- Issue #8: Configurable memory/Redis session store and per-instance metrics
+- Goal:     Prepare StudiFoto for horizontal scaling behind HAProxy by supporting both in-memory sessions (to reproduce random logouts) and shared Redis sessions, plus per-instance Prometheus metrics and Redis readiness checks
+- AI:       Gemini -- "Add an app/sessions.py module with MemorySessionStore and RedisSessionStore controlled by SESSION_BACKEND and REDIS_URL, expose app_instance labels and studifoto_session_misses_total on /metrics, and add Redis check to /readyz"
+- Result:   Added app/sessions.py and redis==5.2.0; updated app/config.py, app/main.py, templates, and tests/test_app.py (6 tests passing)
+- Review:   Verified session misses increment studifoto_session_misses_total so unexpected logouts appear in Grafana, and confirmed /readyz returns 503 when Redis is unreachable in redis mode
+- Decision: Keep SESSION_BACKEND=memory as the initial default for Step 3/4 load-balancer experiments before switching to SESSION_BACKEND=redis in Step 5
+- Problem:  JSON clients hitting GET / without a valid session previously received a 303 HTML redirect -> updated GET / to return HTTP 401 for Accept: application/json requests so k6 tests detect logouts cleanly
+- MR:       !8
+
 
 

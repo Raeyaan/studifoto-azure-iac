@@ -11,9 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["DATABASE_URL"] = "sqlite:///./test_studifoto.db"
 os.environ["GIT_SHA"] = "a1b2c3d4"
 os.environ["SESSION_SECRET"] = "test-secret-key"
+os.environ["SESSION_BACKEND"] = "memory"
+os.environ["INSTANCE_ID"] = "app-test"
 
 from app.database import Base, get_engine, reset_engine
 from app.main import app
+from app.sessions import RedisSessionStore, reset_session_store, set_session_store
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -22,15 +25,41 @@ VALID_PNG = (
 )
 
 
+class FakeRedis:
+    """In-memory fake Redis client for unit testing shared Redis sessions."""
+
+    def __init__(self):
+        self.data = {}
+        self.alive = True
+
+    def setex(self, key, ttl, value):
+        self.data[key] = value
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+    def ping(self):
+        if not self.alive:
+            raise ConnectionError("Redis unavailable")
+        return True
+
+
 @pytest.fixture(autouse=True)
 def setup_test_db(tmp_path, monkeypatch):
     db_file = tmp_path / "studifoto_test.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("GIT_SHA", "a1b2c3d4")
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    monkeypatch.setenv("INSTANCE_ID", "app-test")
     reset_engine()
+    reset_session_store()
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
     yield
+    reset_session_store()
     reset_engine()
 
 
@@ -41,6 +70,8 @@ def test_healthz_returns_commit_sha():
         data = resp.json()
         assert data["status"] == "ok"
         assert data["git_sha"] == "a1b2c3d4"
+        assert data["instance"] == "app-test"
+        assert resp.headers["X-App-Instance"] == "app-test"
         assert "a1b2c3d4" in resp.text
 
 
@@ -49,10 +80,63 @@ def test_readyz_and_metrics():
         ready = client.get("/readyz")
         assert ready.status_code == 200
         assert ready.json()["status"] == "ready"
+        assert ready.json()["database"] == "connected"
 
         metrics = client.get("/metrics")
         assert metrics.status_code == 200
         assert "studifoto_http_requests_total" in metrics.text
+        assert 'app_instance="app-test"' in metrics.text
+
+
+def test_memory_session_miss_increments_metric():
+    headers = {"Accept": "application/json"}
+    with TestClient(app) as client:
+        # Simulate cookie created on app-1 arriving at app-2 (empty in-RAM session dict)
+        client.cookies.set("studifoto_session", "unknown-session-from-other-instance")
+        resp = client.get("/", headers=headers)
+        assert resp.status_code == 401
+
+        metrics = client.get("/metrics").text
+        assert 'studifoto_session_misses_total{app_instance="app-test",backend="memory"}' in metrics
+
+
+def test_redis_session_backend_shared_across_instances(monkeypatch):
+    fake_redis = FakeRedis()
+    monkeypatch.setenv("SESSION_BACKEND", "redis")
+    monkeypatch.setenv("INSTANCE_ID", "app-1")
+    set_session_store(RedisSessionStore("redis://fake:6379/0", 3600, client=fake_redis))
+
+    headers = {"Accept": "application/json"}
+    with TestClient(app) as client:
+        # Readyz checks Redis too
+        ready = client.get("/readyz")
+        assert ready.status_code == 200
+        assert ready.json()["redis"] == "connected"
+
+        # Sign up on app-1 -> stored in shared Redis
+        r = client.post(
+            "/signup", data={"username": "alan", "password": "password123"}, headers=headers
+        )
+        assert r.status_code == 201
+        assert len(fake_redis.data) == 1
+
+        # Switch to simulated app-2 sharing the same Redis store -> still logged in!
+        monkeypatch.setenv("INSTANCE_ID", "app-2")
+        set_session_store(RedisSessionStore("redis://fake:6379/0", 3600, client=fake_redis))
+        feed_resp = client.get("/", headers=headers)
+        assert feed_resp.status_code == 200
+        assert feed_resp.headers["X-App-Instance"] == "app-2"
+        assert feed_resp.json()["user"]["username"] == "alan"
+
+        # Logout removes session from Redis
+        client.post("/logout")
+        assert len(fake_redis.data) == 0
+
+        # If Redis goes down, /readyz returns 503
+        fake_redis.alive = False
+        not_ready = client.get("/readyz")
+        assert not_ready.status_code == 503
+        assert not_ready.json()["redis"] == "disconnected"
 
 
 def test_full_social_photo_workflow():
@@ -138,4 +222,3 @@ def test_rejects_non_image_upload():
             headers=headers,
         )
         assert bad.status_code == 400
-
