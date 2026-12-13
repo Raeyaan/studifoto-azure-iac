@@ -18,6 +18,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
 
+from app.cache import get_feed_cache
 from app.config import settings
 from app.database import Base, get_db, get_engine
 from app.models import Comment, Follow, Like, Photo, User
@@ -92,6 +93,11 @@ PHOTO_READS_TOTAL = Counter(
     "studifoto_photo_reads_total",
     "Total photo image reads by storage backend (blob vs db)",
     ["source", "app_instance"],
+)
+FEED_CACHE_TOTAL = Counter(
+    "studifoto_feed_cache_total",
+    "Total feed cache lookups by result (hit, miss, bypass)",
+    ["result", "app_instance"],
 )
 
 
@@ -328,6 +334,7 @@ def signup(
     db.commit()
     db.refresh(new_user)
     USERS_REGISTERED_TOTAL.inc()
+    get_feed_cache().invalidate()
 
     sid = get_session_store().create({"uid": new_user.id, "username": new_user.username})
     LOGINS_TOTAL.labels(app_instance=settings.instance_id, backend=settings.session_backend).inc()
@@ -407,70 +414,103 @@ def feed(
             raise HTTPException(status_code=401, detail="Authentication required")
         return RedirectResponse(url="/login", status_code=303)
 
-    followed_rows = (
-        db.query(Follow.followee_id)
-        .filter(Follow.follower_id == current_user.id)
-        .all()
-    )
-    followed_ids = {row[0] for row in followed_rows}
-    visible_author_ids = followed_ids | {current_user.id}
+    cache = get_feed_cache()
+    feed_data = cache.get(current_user.id) if cache.enabled else None
+    if feed_data is not None:
+        cache_status = "hit"
+    else:
+        cache_status = "miss" if cache.enabled else "bypass"
+        followed_rows = (
+            db.query(Follow.followee_id)
+            .filter(Follow.follower_id == current_user.id)
+            .all()
+        )
+        followed_ids = {row[0] for row in followed_rows}
+        visible_author_ids = followed_ids | {current_user.id}
 
-    photos = (
-        db.query(Photo)
-        .filter(Photo.user_id.in_(visible_author_ids))
-        .order_by(desc(Photo.created_at), desc(Photo.id))
-        .limit(50)
-        .all()
-    )
+        photos = (
+            db.query(Photo)
+            .filter(Photo.user_id.in_(visible_author_ids))
+            .order_by(desc(Photo.created_at), desc(Photo.id))
+            .limit(50)
+            .all()
+        )
 
-    all_users = (
-        db.query(User)
-        .filter(User.id != current_user.id)
-        .order_by(User.username)
-        .all()
-    )
+        all_users = (
+            db.query(User)
+            .filter(User.id != current_user.id)
+            .order_by(User.username)
+            .all()
+        )
 
-    liked_photo_ids = {
-        row[0]
-        for row in db.query(Like.photo_id).filter(Like.user_id == current_user.id).all()
-    }
+        liked_photo_ids = {
+            row[0]
+            for row in db.query(Like.photo_id).filter(Like.user_id == current_user.id).all()
+        }
+
+        feed_data = {
+            "user": {"id": current_user.id, "username": current_user.username},
+            "following_ids": sorted(followed_ids),
+            "liked_photo_ids": sorted(liked_photo_ids),
+            "all_users": [{"id": u.id, "username": u.username} for u in all_users],
+            "photos": [
+                {
+                    "id": p.id,
+                    "author": p.author.username,
+                    "caption": p.caption or "",
+                    "mime_type": p.mime_type,
+                    "created_at_display": p.created_at.strftime("%Y-%m-%d %H:%M UTC"),
+                    "likes_count": len(p.likes),
+                    "liked_by_me": p.id in liked_photo_ids,
+                    "comments": [
+                        {"author": c.user.username, "content": c.content}
+                        for c in p.comments
+                    ],
+                }
+                for p in photos
+            ],
+        }
+        if cache.enabled:
+            cache.set(current_user.id, feed_data)
+
+    FEED_CACHE_TOTAL.labels(result=cache_status, app_instance=settings.instance_id).inc()
 
     if _wants_json(request):
         return JSONResponse(
             content={
-                "user": {"id": current_user.id, "username": current_user.username},
-                "following_ids": sorted(followed_ids),
+                "user": feed_data["user"],
+                "following_ids": feed_data["following_ids"],
                 "photos": [
                     {
-                        "id": p.id,
-                        "author": p.author.username,
-                        "caption": p.caption,
-                        "mime_type": p.mime_type,
-                        "likes_count": len(p.likes),
-                        "liked_by_me": p.id in liked_photo_ids,
-                        "comments": [
-                            {"author": c.user.username, "content": c.content}
-                            for c in p.comments
-                        ],
+                        "id": p["id"],
+                        "author": p["author"],
+                        "caption": p["caption"],
+                        "mime_type": p["mime_type"],
+                        "likes_count": p["likes_count"],
+                        "liked_by_me": p["liked_by_me"],
+                        "comments": p["comments"],
                     }
-                    for p in photos
+                    for p in feed_data["photos"]
                 ],
-            }
+            },
+            headers={"X-Feed-Cache": cache_status},
         )
 
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request,
         "feed.html",
         {
             "current_user": current_user,
-            "photos": photos,
-            "all_users": all_users,
-            "followed_ids": followed_ids,
-            "liked_photo_ids": liked_photo_ids,
+            "photos": feed_data["photos"],
+            "all_users": feed_data["all_users"],
+            "followed_ids": set(feed_data["following_ids"]),
+            "liked_photo_ids": set(feed_data["liked_photo_ids"]),
             "git_sha": settings.git_sha,
             "instance_id": settings.instance_id,
         },
     )
+    resp.headers["X-Feed-Cache"] = cache_status
+    return resp
 
 
 def _detect_mime(data: bytes, content_type: Optional[str]) -> Optional[str]:
@@ -522,6 +562,7 @@ async def upload_photo(
     db.commit()
     db.refresh(photo)
     PHOTOS_UPLOADED_TOTAL.inc()
+    get_feed_cache().invalidate()
 
     if _wants_json(request):
         return JSONResponse(
@@ -597,6 +638,7 @@ def follow_user(
     if not existing:
         db.add(Follow(follower_id=current_user.id, followee_id=target_user_id))
         db.commit()
+        get_feed_cache().invalidate()
 
     if _wants_json(request):
         return {"status": "following", "followee_id": target_user_id}
@@ -619,6 +661,7 @@ def unfollow_user(
         .delete()
     )
     db.commit()
+    get_feed_cache().invalidate()
 
     if _wants_json(request):
         return {"status": "unfollowed", "followee_id": target_user_id}
@@ -651,6 +694,7 @@ def toggle_like(
         db.add(Like(user_id=current_user.id, photo_id=photo_id))
         liked = True
     db.commit()
+    get_feed_cache().invalidate()
 
     likes_count = db.query(Like).filter(Like.photo_id == photo_id).count()
     if _wants_json(request):
@@ -681,6 +725,7 @@ def add_comment(
     db.add(comment)
     db.commit()
     db.refresh(comment)
+    get_feed_cache().invalidate()
 
     if _wants_json(request):
         return JSONResponse(

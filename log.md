@@ -171,6 +171,16 @@
 - Problem:  None
 - MR:       !19
 
+## 2026-12-14 00:13 -- Issue #20: Bonus — Redis cache-aside feed caching with generation-counter invalidation and Grafana cache hit ratio panels
+- Goal:     Implement Day 1's biggest read-path scaling lever (500:1 read/write ratio) by caching per-user feed payloads in shared Redis with O(1) atomic generation-counter invalidation (preserving read-your-own-writes consistency), exposing studifoto_feed_cache_total metrics and Grafana panels, and benchmarking uncached vs cached feed reads with k6
+- AI:       Gemini -- "Add app/cache.py with RedisFeedCache using a shared generation counter (studifoto:feed:ver), integrate cache-aside lookup and mutation invalidation in app/main.py and feed.html, expose X-Feed-Cache and studifoto_feed_cache_total, add Grafana panels 10-11, unit tests, and loadtest/k6_feed_cache.js"
+- Result:   Created app/cache.py and loadtest/k6_feed_cache.js; updated app/config.py, app/main.py, app/templates/feed.html, deploy/monitoring/dashboards/studifoto-lab2.json, and tests/test_app.py (8 tests passing)
+- Review:   Verified both JSON and HTML feed views share the exact same Redis cache entry, confirmed O(1) INCR studifoto:feed:ver invalidates across both app-1 and app-2 immediately on signup/upload/follow/unfollow/like/comment, and confirmed fail-open fallback to PostgreSQL if Redis errors
+- Decision: Use an atomic Redis generation counter (studifoto:feed:ver) with 60s TTL instead of KEYS/SCAN invalidation so writes stay O(1) and never risk blocking Redis
+- Problem:  None
+- MR:       !20
+
+
 
 
 

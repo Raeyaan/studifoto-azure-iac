@@ -3,7 +3,7 @@
   "title": "StudiFoto — Observability Overview (Lab 2 & Lab 3)",
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "5s",
   "time": { "from": "now-15m", "to": "now" },
   "panels": [
@@ -136,6 +136,36 @@
           "legendFormat": "{{source}}"
         }
       ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Feed Cache Hits vs Misses / sec (Redis)",
+      "gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(studifoto_feed_cache_total[30s]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Feed Cache Hit Ratio (%)",
+      "gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (sum(studifoto_feed_cache_total{result=\"hit\"}) or vector(0)) / clamp_min(sum(studifoto_feed_cache_total{result=~\"hit|miss\"}), 1)",
+          "legendFormat": "Hit Ratio %"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent" } }
     }
   ]
 }

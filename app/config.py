@@ -62,5 +62,18 @@ class Settings:
     def blob_sas_ttl_minutes(self) -> int:
         return int(os.getenv("BLOB_SAS_TTL_MINUTES", "5"))
 
+    @property
+    def feed_cache_enabled(self) -> bool:
+        raw = os.getenv("FEED_CACHE_ENABLED", "auto").strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+        return self.session_backend == "redis"
+
+    @property
+    def feed_cache_ttl_seconds(self) -> int:
+        return int(os.getenv("FEED_CACHE_TTL_SECONDS", "60"))
+
 
 settings = Settings()

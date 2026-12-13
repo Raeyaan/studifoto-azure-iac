@@ -14,6 +14,7 @@ os.environ["SESSION_SECRET"] = "test-secret-key"
 os.environ["SESSION_BACKEND"] = "memory"
 os.environ["INSTANCE_ID"] = "app-test"
 
+from app.cache import RedisFeedCache, reset_feed_cache, set_feed_cache
 from app.database import Base, get_engine, get_session_factory, reset_engine
 from app.main import app
 from app.models import Photo, User
@@ -43,6 +44,11 @@ class FakeRedis:
     def delete(self, key):
         self.data.pop(key, None)
 
+    def incr(self, key):
+        val = int(self.data.get(key, 0)) + 1
+        self.data[key] = str(val)
+        return val
+
     def ping(self):
         if not self.alive:
             raise ConnectionError("Redis unavailable")
@@ -60,11 +66,13 @@ def setup_test_db(tmp_path, monkeypatch):
     monkeypatch.setenv("BLOB_SERVE_MODE", "sas")
     reset_engine()
     reset_session_store()
+    reset_feed_cache()
     reset_photo_store()
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
     yield
     reset_photo_store()
+    reset_feed_cache()
     reset_session_store()
     reset_engine()
 
@@ -271,3 +279,66 @@ def test_contract_phase_blob_only_storage_and_sas_redirect():
         # Verify Prometheus records blob reads
         metrics = client.get("/metrics").text
         assert 'studifoto_photo_reads_total{app_instance="app-test",source="blob"}' in metrics
+
+
+def test_redis_feed_cache_hit_and_read_your_own_writes_invalidation(monkeypatch):
+    fake_redis = FakeRedis()
+    monkeypatch.setenv("SESSION_BACKEND", "redis")
+    monkeypatch.setenv("FEED_CACHE_ENABLED", "true")
+    monkeypatch.setenv("INSTANCE_ID", "app-1")
+    set_session_store(RedisSessionStore("redis://fake:6379/0", 3600, client=fake_redis))
+    set_feed_cache(RedisFeedCache("redis://fake:6379/0", 60, client=fake_redis))
+
+    headers = {"Accept": "application/json"}
+    with TestClient(app) as client:
+        r = client.post(
+            "/signup", data={"username": "diana", "password": "password123"}, headers=headers
+        )
+        assert r.status_code == 201
+
+        # 1. First feed read -> cache MISS, populates shared Redis cache
+        r1 = client.get("/", headers=headers)
+        assert r1.status_code == 200
+        assert r1.headers["X-Feed-Cache"] == "miss"
+        assert len(r1.json()["photos"]) == 0
+
+        # 2. Second feed read from simulated app-2 -> cache HIT from shared Redis!
+        monkeypatch.setenv("INSTANCE_ID", "app-2")
+        r2 = client.get("/", headers=headers)
+        assert r2.status_code == 200
+        assert r2.headers["X-Feed-Cache"] == "hit"
+        assert r2.headers["X-App-Instance"] == "app-2"
+
+        # 3. HTML feed also hits the exact same shared Redis cache cleanly
+        r_html = client.get("/", headers={"Accept": "text/html"})
+        assert r_html.status_code == 200
+        assert r_html.headers["X-Feed-Cache"] == "hit"
+        assert "@diana" in r_html.text
+
+        # 4. Upload a photo -> atomically increments generation counter (read-your-own-writes!)
+        up = client.post(
+            "/photos",
+            data={"caption": "Fresh upload"},
+            files={"file": ("fresh.png", io.BytesIO(VALID_PNG), "image/png")},
+            headers=headers,
+        )
+        assert up.status_code == 201
+        photo_id = up.json()["id"]
+
+        r3 = client.get("/", headers=headers)
+        assert r3.status_code == 200
+        assert r3.headers["X-Feed-Cache"] == "miss"
+        assert len(r3.json()["photos"]) == 1
+        assert r3.json()["photos"][0]["caption"] == "Fresh upload"
+
+        # 5. Next read is a cache HIT again, then a like invalidates immediately
+        assert client.get("/", headers=headers).headers["X-Feed-Cache"] == "hit"
+        assert client.post(f"/photos/{photo_id}/like", headers=headers).status_code == 200
+        r4 = client.get("/", headers=headers)
+        assert r4.headers["X-Feed-Cache"] == "miss"
+        assert r4.json()["photos"][0]["likes_count"] == 1
+
+        # 6. Verify Prometheus exposes hit and miss counters
+        metrics = client.get("/metrics").text
+        assert 'studifoto_feed_cache_total{app_instance="app-1",result="miss"}' in metrics
+        assert 'studifoto_feed_cache_total{app_instance="app-2",result="hit"}' in metrics
