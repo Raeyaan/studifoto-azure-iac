@@ -54,5 +54,14 @@
 - Problem:  GermanyWestCentral returned 409 SkuNotAvailable capacity restriction for Standard_B2s -> switched var.location to denmarkeast
 - MR:       !6
 
+## 2026-12-13 20:38 -- Issue #7: Migrate deployment to FH JOANNEUM Gesellschaft mbH (DevOps-Shahid)
+- Goal:     Move the StudiFoto deployment from the personal Azure for Students subscription (Devops) to the course subscription FH JOANNEUM Abonnement under tenant FH JOANNEUM Gesellschaft mbH (Resource Group DevOps-Shahid in westeurope)
+- AI:       Gemini -- "Update OpenTofu variables, CI/CD authentication to use a scoped Service Principal, and docs for DevOps-Shahid in westeurope"
+- Result:   infra/variables.tf updated to DevOps-Shahid and westeurope; .gitlab-ci.yml switched back to ghcr.io/opentofu/opentofu:1.8 with Service Principal auth; README.md and docs/architecture.md updated
+- Review:   Verified DevOps-Shahid is in westeurope with Standard_B2s and Debian 13 (13-gen2) unrestricted, tested Service Principal authentication (Contributor scoped to DevOps-Shahid), and ran local tofu plan (7 resources to add)
+- Decision: Create a dedicated Service Principal (studifoto-gitlab-ci-shahid) scoped only to DevOps-Shahid instead of reusing a personal Azure CLI token cache, and reset the GitLab Terraform state so OpenTofu provisions cleanly in the new subscription
+- Problem:  Initial deployment targeted the wrong directory (FH JOANNEUM / Azure for Students) -> re-provisioned cleanly via IaC in FH JOANNEUM Gesellschaft mbH / DevOps-Shahid
+- MR:       !7
+
 
 

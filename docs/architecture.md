@@ -55,13 +55,13 @@ Before choosing infrastructure components, we define the functional requirements
 
 ## 4. High-Level Design (HLD) — Lab 1
 
-For the initial milestone, StudiFoto runs as a **monolith on a single Azure VM** (`Standard_B2s`, Debian 13) inside the `Devops` resource group (`germanywestcentral`).
+For the initial milestone, StudiFoto runs as a **monolith on a single Azure VM** (`Standard_B2s`, Debian 13) inside the `DevOps-Shahid` resource group (`westeurope`).
 
 ```mermaid
 flowchart LR
     Users["Users (Browser)"] -->|HTTP :80| PIP["Public IP"]
     PIP --> NSG["NSG Firewall<br/>80: open<br/>22: FH network only<br/>all else: closed"]
-    subgraph RG["Azure Resource Group: Devops"]
+    subgraph RG["Azure Resource Group: DevOps-Shahid"]
         NSG --> VNet["VNet / Subnet 10.0.0.0/24"]
         subgraph VM["VM: app-1 (Standard_B2s, Debian 13)"]
             App["StudiFoto App Container"]

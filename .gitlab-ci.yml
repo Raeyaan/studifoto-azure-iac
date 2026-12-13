@@ -60,32 +60,12 @@ tofu_plan:
 tofu_apply:
   stage: provision
   image:
-    name: mcr.microsoft.com/azure-cli:2.79.0
+    name: ghcr.io/opentofu/opentofu:1.8
     entrypoint: [""]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
-    - export HOME=/root
-    - export AZURE_CONFIG_DIR=/root/.azure
-    - |
-      python3 -c '
-      import base64, io, os, tarfile, urllib.request, zipfile
-      os.makedirs("/root/.azure", exist_ok=True)
-      raw = base64.b64decode(os.environ["AZURE_CLI_CACHE_B64"])
-      with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
-          tf.extractall("/root/.azure")
-      urllib.request.urlretrieve(
-          "https://github.com/opentofu/opentofu/releases/download/v1.8.8/tofu_1.8.8_linux_amd64.zip",
-          "/tmp/tofu.zip",
-      )
-      with zipfile.ZipFile("/tmp/tofu.zip") as zf:
-          zf.extract("tofu", "/usr/local/bin")
-      os.chmod("/usr/local/bin/tofu", 0o755)
-      '
-    - az account set --subscription "$ARM_SUBSCRIPTION_ID"
-    - az account show --query "{id:id,name:name,user:user.name}" -o json
-    - az account get-access-token --query "{expiresOn:expiresOn,tokenType:tokenType}" -o json
-    - RUNNER_IP=$(python3 -c "import urllib.request; print(urllib.request.urlopen('https://api.ipify.org', timeout=10).read().decode().strip())" || echo "")
+    - RUNNER_IP=$(wget -qO- https://api.ipify.org || wget -qO- https://ifconfig.me/ip || echo "")
     - |
       if [ -n "$RUNNER_IP" ]; then
         export TF_VAR_fh_network_cidrs="[\"193.170.32.0/21\",\"${RUNNER_IP}/32\"]"
