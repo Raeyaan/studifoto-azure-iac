@@ -135,5 +135,14 @@
 - Problem:  photos.image_data originally had a NOT NULL constraint in PostgreSQL -> added idempotent Expand DDL (ALTER COLUMN image_data DROP NOT NULL) in app lifespan before writing blob-backed rows; also Pipeline #8861 failed on in-place SystemAssigned identity plan (azurerm v4 evaluates newly added identity[0].principal_id as null) -> switched to azurerm_user_assigned_identity (studifoto-app-identity) attached to both app VMs
 - MR:       !15
 
+## 2026-12-13 23:12 -- Issue #16: Enable storage_use_azuread on azurerm provider for zero-key Blob Storage
+- Goal:     Fix 403 KeyBasedAuthenticationNotPermitted during tofu_apply on studifotoshahid while keeping shared_access_key_enabled = false
+- AI:       Gemini -- "Add storage_use_azuread = true to provider azurerm in infra/providers.tf so OpenTofu uses Entra ID for storage data-plane readiness checks"
+- Result:   Updated infra/providers.tf (storage_use_azuread = true) and granted Storage Blob Data Contributor to the CI Service Principal on DevOps-Shahid
+- Review:   Confirmed studifotoshahid enforces publicBlob=false and sharedKey=false with zero account keys used by either OpenTofu or the StudiFoto app
+- Decision: Keep shared_access_key_enabled = false and enable storage_use_azuread = true rather than re-enabling account keys
+- Problem:  Pipeline #8873 failed polling the newly created storage account data plane with key-based auth (403 KeyBasedAuthenticationNotPermitted) -> resolved with storage_use_azuread = true
+- MR:       !16
+
 
 
