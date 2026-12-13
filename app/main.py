@@ -5,6 +5,7 @@ import logging
 import secrets
 import sys
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,23 +95,12 @@ PHOTO_READS_TOTAL = Counter(
 )
 
 
-def _ensure_expand_schema(engine) -> None:
-    """Idempotent Parallel Change (Expand) DDL for PostgreSQL."""
-    if engine.dialect.name != "postgresql":
-        return
-    with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE photos ADD COLUMN IF NOT EXISTS image_key VARCHAR(255)"))
-        conn.execute(text("ALTER TABLE photos ALTER COLUMN image_data DROP NOT NULL"))
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_photos_image_key ON photos (image_key)"))
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         engine = get_engine()
         Base.metadata.create_all(bind=engine)
-        _ensure_expand_schema(engine)
-        logger.info("Database schema verified/initialized (Expand phase)")
+        logger.info("Database schema verified/initialized (Contract phase - Blob Storage only)")
     except Exception as exc:
         logger.error(f"Database initialization deferred: {exc}")
     yield
@@ -514,26 +504,21 @@ async def upload_photo(
     if mime_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=400, detail="Only JPEG and PNG images are allowed")
 
+    ext = mime_type.split("/", 1)[1]
+    blob_key = f"{uuid.uuid4().hex}.{ext}"
+    try:
+        get_photo_store().upload(blob_key, data, mime_type)
+    except Exception as exc:
+        logger.error(f"Blob upload failed for user {current_user.id}: {exc}")
+        raise HTTPException(status_code=502, detail="Failed to store photo in Blob Storage")
+
     photo = Photo(
         user_id=current_user.id,
         caption=caption.strip(),
         mime_type=mime_type,
-        image_data=None,
-        image_key=None,
+        image_key=blob_key,
     )
     db.add(photo)
-    db.flush()
-
-    ext = mime_type.split("/", 1)[1]
-    blob_key = f"{photo.id}.{ext}"
-    try:
-        get_photo_store().upload(blob_key, data, mime_type)
-    except Exception as exc:
-        db.rollback()
-        logger.error(f"Blob upload failed for photo {photo.id}: {exc}")
-        raise HTTPException(status_code=502, detail="Failed to store photo in Blob Storage")
-
-    photo.image_key = blob_key
     db.commit()
     db.refresh(photo)
     PHOTOS_UPLOADED_TOTAL.inc()
@@ -558,48 +543,34 @@ def get_photo_image(photo_id: int, db: Session = Depends(get_db)):
     if not photo:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    if photo.image_key:
-        store = get_photo_store()
-        PHOTO_READS_TOTAL.labels(source="blob", app_instance=settings.instance_id).inc()
-        if settings.blob_serve_mode == "sas":
-            sas_url = store.generate_read_sas_url(
-                photo.image_key, ttl_minutes=settings.blob_sas_ttl_minutes
+    store = get_photo_store()
+    PHOTO_READS_TOTAL.labels(source="blob", app_instance=settings.instance_id).inc()
+    if settings.blob_serve_mode == "sas":
+        sas_url = store.generate_read_sas_url(
+            photo.image_key, ttl_minutes=settings.blob_sas_ttl_minutes
+        )
+        if sas_url:
+            return RedirectResponse(
+                url=sas_url,
+                status_code=302,
+                headers={
+                    "X-Photo-Source": "blob",
+                    "Cache-Control": "private, max-age=60",
+                },
             )
-            if sas_url:
-                return RedirectResponse(
-                    url=sas_url,
-                    status_code=302,
-                    headers={
-                        "X-Photo-Source": "blob",
-                        "Cache-Control": "private, max-age=60",
-                    },
-                )
-        try:
-            blob_bytes, content_type = store.download(photo.image_key)
-        except Exception as exc:
-            logger.error(f"Blob download failed for key {photo.image_key}: {exc}")
-            raise HTTPException(status_code=502, detail="Failed to read photo from Blob Storage")
-        return Response(
-            content=blob_bytes,
-            media_type=content_type or photo.mime_type,
-            headers={
-                "X-Photo-Source": "blob",
-                "Cache-Control": "public, max-age=3600",
-            },
-        )
-
-    if photo.image_data is not None:
-        PHOTO_READS_TOTAL.labels(source="db", app_instance=settings.instance_id).inc()
-        return Response(
-            content=photo.image_data,
-            media_type=photo.mime_type,
-            headers={
-                "X-Photo-Source": "db",
-                "Cache-Control": "public, max-age=3600",
-            },
-        )
-
-    raise HTTPException(status_code=404, detail="Photo binary not available")
+    try:
+        blob_bytes, content_type = store.download(photo.image_key)
+    except Exception as exc:
+        logger.error(f"Blob download failed for key {photo.image_key}: {exc}")
+        raise HTTPException(status_code=502, detail="Failed to read photo from Blob Storage")
+    return Response(
+        content=blob_bytes,
+        media_type=content_type or photo.mime_type,
+        headers={
+            "X-Photo-Source": "blob",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
 
 
 @app.post("/users/{target_user_id}/follow")
