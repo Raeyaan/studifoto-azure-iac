@@ -90,5 +90,14 @@
 - Problem:  None during config toggle; random logouts on Step 3 occurred exactly as predicted (50% failure rate across 2 instances)
 - MR:       !10
 
+## 2026-12-13 21:45 -- Issue #11: Switch sessions to shared Redis store, disable sticky sessions, and add k6 failover test
+- Goal:     Eliminate unexpected logouts on app VM failure by moving sessions to Redis (SESSION_BACKEND=redis), disabling HAProxy sticky sessions (STICKY_SESSIONS=off), and adding a k6 load test for failover verification (Slide 13 Step 5)
+- AI:       Gemini -- "Switch deploy/lab2.env to SESSION_BACKEND=redis and STICKY_SESSIONS=off and write loadtest/k6_failover.js measuring unexpected logouts and post-health-check error rate (< 1%)"
+- Result:   Updated deploy/lab2.env and created loadtest/k6_failover.js; Step 4 test prior to this change confirmed sticky sessions kept 5/5 steady-state requests on app-1 but logged the user out (HTTP 401 on app-2) 14s after stopping studifoto-app-1
+- Review:   Verified /readyz checks both PostgreSQL and Redis connectivity in redis mode and confirmed studifoto_auth_logouts==0 and studifoto_errors_after_health_check<0.01 thresholds in k6_failover.js
+- Decision: Use Redis on redis-1 (10.0.0.22:6379) as the shared session store so app-1 and app-2 are completely stateless and interchangeable
+- Problem:  Step 4 proved HAProxy sticky sessions alone cannot survive an app VM outage because RAM sessions disappear with the stopped VM -> resolved by migrating sessions to Redis
+- MR:       !11
+
 
 
