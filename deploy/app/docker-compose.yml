@@ -12,3 +12,6 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-studifoto-prod-secret}
       INSTANCE_ID: ${INSTANCE_ID:-app-1}
       GIT_SHA: ${GIT_SHA:-dev}
+      STORAGE_ACCOUNT_URL: ${STORAGE_ACCOUNT_URL:-}
+      STORAGE_CONTAINER_NAME: ${STORAGE_CONTAINER_NAME:-photos}
+      BLOB_SERVE_MODE: ${BLOB_SERVE_MODE:-sas}
