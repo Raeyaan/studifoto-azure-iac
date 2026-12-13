@@ -32,3 +32,18 @@ output "mon_private_ip" {
   description = "Private IP address of the Prometheus/Grafana monitoring VM (mon-1)"
   value       = azurerm_network_interface.mon.private_ip_address
 }
+
+output "storage_account_name" {
+  description = "Azure Storage Account name for StudiFoto photos"
+  value       = azurerm_storage_account.sa.name
+}
+
+output "storage_account_url" {
+  description = "HTTPS Blob service endpoint for Azure Blob Storage"
+  value       = trimsuffix(azurerm_storage_account.sa.primary_blob_endpoint, "/")
+}
+
+output "storage_container_name" {
+  description = "Private Blob container name for photos"
+  value       = azurerm_storage_container.photos.name
+}

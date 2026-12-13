@@ -34,6 +34,10 @@ resource "azurerm_linux_virtual_machine" "app_vm" {
     public_key = var.ssh_public_key
   }
 
+  identity {
+    type = "SystemAssigned"
+  }
+
   os_disk {
     name                 = "studifoto-app-${count.index + 1}-osdisk"
     caching              = "ReadWrite"

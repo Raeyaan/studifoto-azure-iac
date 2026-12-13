@@ -16,6 +16,9 @@ DB_IP="${DB_PRIVATE_IP:-10.0.0.21}"
 REDIS_IP="${REDIS_PRIVATE_IP:-10.0.0.22}"
 MON_IP="${MON_PRIVATE_IP:-10.0.0.31}"
 APP_IPS="${APP_PRIVATE_IPS:-10.0.0.11,10.0.0.12}"
+BLOB_URL="${STORAGE_ACCOUNT_URL:-}"
+BLOB_CONTAINER="${STORAGE_CONTAINER_NAME:-photos}"
+BLOB_MODE="${BLOB_SERVE_MODE:-sas}"
 
 PG_USER="${POSTGRES_USER:-studi}"
 PG_PASS="${POSTGRES_PASSWORD:-studi}"
@@ -155,7 +158,10 @@ for app_ip in $APP_IPS; do
       'SESSION_BACKEND=${SESSION_BACKEND}' \
       'DATABASE_URL=postgresql+psycopg://${PG_USER}:${PG_PASS}@${DB_IP}:5432/${PG_DB}' \
       'REDIS_URL=redis://${REDIS_IP}:6379/0' \
-      'SESSION_SECRET=${SESS_SECRET}' > /opt/studifoto/.env
+      'SESSION_SECRET=${SESS_SECRET}' \
+      'STORAGE_ACCOUNT_URL=${BLOB_URL}' \
+      'STORAGE_CONTAINER_NAME=${BLOB_CONTAINER}' \
+      'BLOB_SERVE_MODE=${BLOB_MODE}' > /opt/studifoto/.env
     chmod 600 /opt/studifoto/.env
     cd /opt/studifoto
     sudo DOCKER_BUILDKIT=0 docker build --build-arg GIT_SHA=${CI_COMMIT_SHORT_SHA} -t studifoto:${CI_COMMIT_SHORT_SHA} .

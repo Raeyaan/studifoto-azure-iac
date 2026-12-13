@@ -117,5 +117,14 @@
 - Problem:  None
 - MR:       !13
 
+## 2026-12-13 22:52 -- Issue #14: Provision Azure Blob Storage, private photos container, and app VM Managed Identities
+- Goal:     Create the Azure Storage Account (studifotoshahid) and private photos container via OpenTofu, enable SystemAssigned Managed Identity on both app VMs, grant Storage Blob Data Contributor without any account keys, and export STORAGE_ACCOUNT_URL in CI
+- AI:       Gemini -- "Add infra/storage.tf with azurerm_storage_account (public access and shared keys disabled), private photos container, and Storage Blob Data Contributor role assignments for app_vm SystemAssigned Managed Identities"
+- Result:   Created infra/storage.tf; updated infra/app.tf, infra/variables.tf, infra/outputs.tf, .gitlab-ci.yml, deploy/app/docker-compose.yml, and deploy/ci_deploy.sh
+- Review:   Verified allow_nested_items_to_be_public=false, shared_access_key_enabled=false, default_to_oauth_authentication=true, and zero storage account keys in Git, CI variables, or VM .env; validated locally with tofu plan
+- Decision: Use ARM-plane storage_account_id on azurerm_storage_container so container creation works cleanly with shared_access_key_enabled=false, and grant CI SP User Access Administrator on DevOps-Shahid so OpenTofu manages role assignments
+- Problem:  CI Service Principal originally only had Contributor (cannot create azurerm_role_assignment) -> granted User Access Administrator scoped strictly to DevOps-Shahid
+- MR:       !14
+
 
 

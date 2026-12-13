@@ -22,6 +22,12 @@ variable "app_count" {
   default     = 2
 }
 
+variable "storage_suffix" {
+  description = "Globally unique lowercase alphanumeric suffix for the Azure Storage Account (studifoto<suffix>)"
+  type        = string
+  default     = "shahid"
+}
+
 variable "ssh_public_key" {
   description = "SSH public key for the studi admin user on all VMs"
   type        = string
