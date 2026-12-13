@@ -19,6 +19,7 @@ APP_IPS="${APP_PRIVATE_IPS:-10.0.0.11,10.0.0.12}"
 BLOB_URL="${STORAGE_ACCOUNT_URL:-}"
 BLOB_CONTAINER="${STORAGE_CONTAINER_NAME:-photos}"
 BLOB_MODE="${BLOB_SERVE_MODE:-sas}"
+IDENTITY_CID="${APP_IDENTITY_CLIENT_ID:-}"
 
 PG_USER="${POSTGRES_USER:-studi}"
 PG_PASS="${POSTGRES_PASSWORD:-studi}"
@@ -161,7 +162,8 @@ for app_ip in $APP_IPS; do
       'SESSION_SECRET=${SESS_SECRET}' \
       'STORAGE_ACCOUNT_URL=${BLOB_URL}' \
       'STORAGE_CONTAINER_NAME=${BLOB_CONTAINER}' \
-      'BLOB_SERVE_MODE=${BLOB_MODE}' > /opt/studifoto/.env
+      'BLOB_SERVE_MODE=${BLOB_MODE}' \
+      'AZURE_CLIENT_ID=${IDENTITY_CID}' > /opt/studifoto/.env
     chmod 600 /opt/studifoto/.env
     cd /opt/studifoto
     sudo DOCKER_BUILDKIT=0 docker build --build-arg GIT_SHA=${CI_COMMIT_SHORT_SHA} -t studifoto:${CI_COMMIT_SHORT_SHA} .

@@ -81,6 +81,7 @@ tofu_apply:
     - MON_PRIVATE_IP=$(tofu output -raw mon_private_ip)
     - STORAGE_ACCOUNT_URL=$(tofu output -raw storage_account_url)
     - STORAGE_CONTAINER_NAME=$(tofu output -raw storage_container_name)
+    - APP_IDENTITY_CLIENT_ID=$(tofu output -raw app_identity_client_id)
     - |
       cat <<EOF > ../infra.env
       PUBLIC_IP=${PUBLIC_IP}
@@ -92,6 +93,7 @@ tofu_apply:
       MON_PRIVATE_IP=${MON_PRIVATE_IP}
       STORAGE_ACCOUNT_URL=${STORAGE_ACCOUNT_URL}
       STORAGE_CONTAINER_NAME=${STORAGE_CONTAINER_NAME}
+      APP_IDENTITY_CLIENT_ID=${APP_IDENTITY_CLIENT_ID}
       EOF
   artifacts:
     reports:

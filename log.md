@@ -126,5 +126,14 @@
 - Problem:  CI Service Principal originally only had Contributor (cannot create azurerm_role_assignment) -> granted User Access Administrator scoped strictly to DevOps-Shahid
 - MR:       !14
 
+## 2026-12-13 22:59 -- Issue #15: Parallel Change Phase 1 (Expand) — write new photos to Blob Storage, read blob-first
+- Goal:     Implement the Expand phase so new photo uploads go to private Azure Blob Storage via Managed Identity (5-min read-only User Delegation SAS URLs), existing photos still serve from PostgreSQL image_data, and /metrics tracks blob vs db reads
+- AI:       Gemini -- "Add app/storage.py using DefaultAzureCredential and User Delegation SAS, add nullable image_key and drop NOT NULL on image_data in Expand DDL, write new uploads to Blob Storage, fall back to image_data on reads, and add unit tests"
+- Result:   Added app/storage.py, azure-identity==1.19.0, azure-storage-blob==12.24.0; updated app/config.py, app/models.py, app/main.py, and tests/test_app.py (7 tests passing)
+- Review:   Verified User Delegation Keys are cached in memory (refreshed 15 min before expiry), /readyz verifies Blob container reachability, and baseline DB measurement on db-1 recorded 74 photos = 11 MB (11,157,504 bytes) in photos / 18 MB total DB
+- Decision: Use 5-minute read-only User Delegation SAS 302 redirects (signed purely via Managed Identity, zero account keys) so image downloads offload directly from HAProxy and app VMs to Azure Blob Storage
+- Problem:  photos.image_data originally had a NOT NULL constraint in PostgreSQL -> added idempotent Expand DDL (ALTER COLUMN image_data DROP NOT NULL) in app lifespan before writing blob-backed rows; also Pipeline #8861 failed on in-place SystemAssigned identity plan (azurerm v4 evaluates newly added identity[0].principal_id as null) -> switched to azurerm_user_assigned_identity (studifoto-app-identity) attached to both app VMs
+- MR:       !15
+
 
 
