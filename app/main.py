@@ -21,6 +21,7 @@ from app.config import settings
 from app.database import Base, get_db, get_engine
 from app.models import Comment, Follow, Like, Photo, User
 from app.sessions import get_session_store
+from app.storage import get_photo_store
 
 
 class JsonFormatter(logging.Formatter):
@@ -86,13 +87,30 @@ LOGINS_TOTAL = Counter(
     "Total successful logins and signups creating sessions",
     ["app_instance", "backend"],
 )
+PHOTO_READS_TOTAL = Counter(
+    "studifoto_photo_reads_total",
+    "Total photo image reads by storage backend (blob vs db)",
+    ["source", "app_instance"],
+)
+
+
+def _ensure_expand_schema(engine) -> None:
+    """Idempotent Parallel Change (Expand) DDL for PostgreSQL."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE photos ADD COLUMN IF NOT EXISTS image_key VARCHAR(255)"))
+        conn.execute(text("ALTER TABLE photos ALTER COLUMN image_data DROP NOT NULL"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_photos_image_key ON photos (image_key)"))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        Base.metadata.create_all(bind=get_engine())
-        logger.info("Database schema verified/initialized")
+        engine = get_engine()
+        Base.metadata.create_all(bind=engine)
+        _ensure_expand_schema(engine)
+        logger.info("Database schema verified/initialized (Expand phase)")
     except Exception as exc:
         logger.error(f"Database initialization deferred: {exc}")
     yield
@@ -241,10 +259,30 @@ def readyz(db: Session = Depends(get_db)):
                 },
             )
 
+    blob_state = "not_configured"
+    if settings.storage_account_url:
+        try:
+            if not get_photo_store().ping():
+                raise RuntimeError("Blob container not found")
+            blob_state = "connected"
+        except Exception as exc:
+            logger.error(f"Readiness check failed (blob): {exc}")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "database": "connected",
+                    "redis": redis_state,
+                    "blob": "disconnected",
+                    "error": str(exc),
+                },
+            )
+
     return {
         "status": "ready",
         "database": "connected",
         "redis": redis_state,
+        "blob": blob_state,
         "session_backend": settings.session_backend,
         "instance": settings.instance_id,
         "git_sha": settings.git_sha,
@@ -480,9 +518,22 @@ async def upload_photo(
         user_id=current_user.id,
         caption=caption.strip(),
         mime_type=mime_type,
-        image_data=data,
+        image_data=None,
+        image_key=None,
     )
     db.add(photo)
+    db.flush()
+
+    ext = mime_type.split("/", 1)[1]
+    blob_key = f"{photo.id}.{ext}"
+    try:
+        get_photo_store().upload(blob_key, data, mime_type)
+    except Exception as exc:
+        db.rollback()
+        logger.error(f"Blob upload failed for photo {photo.id}: {exc}")
+        raise HTTPException(status_code=502, detail="Failed to store photo in Blob Storage")
+
+    photo.image_key = blob_key
     db.commit()
     db.refresh(photo)
     PHOTOS_UPLOADED_TOTAL.inc()
@@ -495,6 +546,7 @@ async def upload_photo(
                 "user_id": photo.user_id,
                 "caption": photo.caption,
                 "mime_type": photo.mime_type,
+                "image_key": photo.image_key,
             },
         )
     return RedirectResponse(url="/", status_code=303)
@@ -505,11 +557,49 @@ def get_photo_image(photo_id: int, db: Session = Depends(get_db)):
     photo = db.query(Photo).filter(Photo.id == photo_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photo not found")
-    return Response(
-        content=photo.image_data,
-        media_type=photo.mime_type,
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
+
+    if photo.image_key:
+        store = get_photo_store()
+        PHOTO_READS_TOTAL.labels(source="blob", app_instance=settings.instance_id).inc()
+        if settings.blob_serve_mode == "sas":
+            sas_url = store.generate_read_sas_url(
+                photo.image_key, ttl_minutes=settings.blob_sas_ttl_minutes
+            )
+            if sas_url:
+                return RedirectResponse(
+                    url=sas_url,
+                    status_code=302,
+                    headers={
+                        "X-Photo-Source": "blob",
+                        "Cache-Control": "private, max-age=60",
+                    },
+                )
+        try:
+            blob_bytes, content_type = store.download(photo.image_key)
+        except Exception as exc:
+            logger.error(f"Blob download failed for key {photo.image_key}: {exc}")
+            raise HTTPException(status_code=502, detail="Failed to read photo from Blob Storage")
+        return Response(
+            content=blob_bytes,
+            media_type=content_type or photo.mime_type,
+            headers={
+                "X-Photo-Source": "blob",
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    if photo.image_data is not None:
+        PHOTO_READS_TOTAL.labels(source="db", app_instance=settings.instance_id).inc()
+        return Response(
+            content=photo.image_data,
+            media_type=photo.mime_type,
+            headers={
+                "X-Photo-Source": "db",
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    raise HTTPException(status_code=404, detail="Photo binary not available")
 
 
 @app.post("/users/{target_user_id}/follow")

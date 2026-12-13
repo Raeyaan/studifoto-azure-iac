@@ -14,9 +14,11 @@ os.environ["SESSION_SECRET"] = "test-secret-key"
 os.environ["SESSION_BACKEND"] = "memory"
 os.environ["INSTANCE_ID"] = "app-test"
 
-from app.database import Base, get_engine, reset_engine
+from app.database import Base, get_engine, get_session_factory, reset_engine
 from app.main import app
+from app.models import Photo, User
 from app.sessions import RedisSessionStore, reset_session_store, set_session_store
+from app.storage import MemoryBlobPhotoStore, reset_photo_store, set_photo_store
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -54,11 +56,15 @@ def setup_test_db(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_SHA", "a1b2c3d4")
     monkeypatch.setenv("SESSION_BACKEND", "memory")
     monkeypatch.setenv("INSTANCE_ID", "app-test")
+    monkeypatch.setenv("STORAGE_ACCOUNT_URL", "")
+    monkeypatch.setenv("BLOB_SERVE_MODE", "sas")
     reset_engine()
     reset_session_store()
+    reset_photo_store()
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
     yield
+    reset_photo_store()
     reset_session_store()
     reset_engine()
 
@@ -222,3 +228,61 @@ def test_rejects_non_image_upload():
             headers=headers,
         )
         assert bad.status_code == 400
+
+
+def test_expand_phase_blob_upload_sas_redirect_and_db_fallback(monkeypatch):
+    class FakeSasStore(MemoryBlobPhotoStore):
+        def generate_read_sas_url(self, key: str, ttl_minutes: int = 5):
+            return f"https://studifotoshahid.blob.core.windows.net/photos/{key}?sig=fakesas"
+
+    store = FakeSasStore()
+    set_photo_store(store)
+    headers = {"Accept": "application/json"}
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/signup", data={"username": "charlie", "password": "password123"}, headers=headers
+        )
+        assert r.status_code == 201
+        user_id = r.json()["id"]
+
+        # 1. Insert a legacy photo directly into DB image_data (image_key=None) -> read falls back to DB
+        db = get_session_factory()()
+        legacy = Photo(
+            user_id=user_id,
+            caption="Legacy DB photo",
+            mime_type="image/png",
+            image_data=VALID_PNG,
+            image_key=None,
+        )
+        db.add(legacy)
+        db.commit()
+        legacy_id = legacy.id
+        db.close()
+
+        leg_resp = client.get(f"/photos/{legacy_id}/image", follow_redirects=False)
+        assert leg_resp.status_code == 200
+        assert leg_resp.headers["X-Photo-Source"] == "db"
+        assert leg_resp.content == VALID_PNG
+
+        # 2. Upload a new photo -> written to Blob Storage (image_data is None, image_key populated)
+        up = client.post(
+            "/photos",
+            data={"caption": "Blob photo"},
+            files={"file": ("new.png", io.BytesIO(VALID_PNG), "image/png")},
+            headers=headers,
+        )
+        assert up.status_code == 201
+        new_id = up.json()["id"]
+        assert up.json()["image_key"] == f"{new_id}.png"
+
+        # 3. Reading new photo returns 302 User Delegation SAS redirect with X-Photo-Source: blob
+        blob_resp = client.get(f"/photos/{new_id}/image", follow_redirects=False)
+        assert blob_resp.status_code == 302
+        assert blob_resp.headers["X-Photo-Source"] == "blob"
+        assert f"/photos/{new_id}.png?sig=fakesas" in blob_resp.headers["location"]
+
+        # 4. Verify Prometheus tracks both db and blob photo reads
+        metrics = client.get("/metrics").text
+        assert 'studifoto_photo_reads_total{app_instance="app-test",source="db"}' in metrics
+        assert 'studifoto_photo_reads_total{app_instance="app-test",source="blob"}' in metrics

@@ -35,7 +35,8 @@ resource "azurerm_linux_virtual_machine" "app_vm" {
   }
 
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
   }
 
   os_disk {

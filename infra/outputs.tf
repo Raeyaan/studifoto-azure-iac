@@ -47,3 +47,8 @@ output "storage_container_name" {
   description = "Private Blob container name for photos"
   value       = azurerm_storage_container.photos.name
 }
+
+output "app_identity_client_id" {
+  description = "Client ID (non-secret) of the User-Assigned Managed Identity attached to app VMs"
+  value       = azurerm_user_assigned_identity.app.client_id
+}

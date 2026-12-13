@@ -46,5 +46,21 @@ class Settings:
     def max_upload_bytes(self) -> int:
         return int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 
+    @property
+    def storage_account_url(self) -> str:
+        return os.getenv("STORAGE_ACCOUNT_URL", "").strip().rstrip("/")
+
+    @property
+    def storage_container_name(self) -> str:
+        return os.getenv("STORAGE_CONTAINER_NAME", "photos").strip() or "photos"
+
+    @property
+    def blob_serve_mode(self) -> str:
+        return os.getenv("BLOB_SERVE_MODE", "sas").strip().lower()
+
+    @property
+    def blob_sas_ttl_minutes(self) -> int:
+        return int(os.getenv("BLOB_SAS_TTL_MINUTES", "5"))
+
 
 settings = Settings()

@@ -46,7 +46,8 @@ class Photo(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     caption = Column(Text, nullable=True, default="")
     mime_type = Column(String(32), nullable=False)
-    image_data = Column(LargeBinary, nullable=False)
+    image_data = Column(LargeBinary, nullable=True)
+    image_key = Column(String(255), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
 
     author = relationship("User", back_populates="photos")
