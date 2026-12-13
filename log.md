@@ -99,5 +99,14 @@
 - Problem:  Step 4 proved HAProxy sticky sessions alone cannot survive an app VM outage because RAM sessions disappear with the stopped VM -> resolved by migrating sessions to Redis
 - MR:       !11
 
+## 2026-12-13 22:02 -- Issue #12: Benchmark roundrobin vs leastconn with k6 and switch HAProxy to leastconn
+- Goal:     Measure HAProxy balance roundrobin vs balance leastconn under mixed-duration traffic (heavy photo uploads + fast feed reads) using k6 and roll out balance leastconn via CI/CD (Slide 13 Step 6)
+- AI:       Gemini -- "Create loadtest/k6_lb_compare.js with concurrent photo uploads and feed reads and switch deploy/lab2.env to BALANCE_ALGO=leastconn"
+- Result:   Added loadtest/k6_lb_compare.js and updated deploy/lab2.env (BALANCE_ALGO=leastconn); roundrobin baseline run recorded 1,832 iterations (38.07 req/s, 916 app-1 / 916 app-2, read avg 303.73 ms, p95 870.29 ms, 0 logouts)
+- Review:   Verified Step 5 failover run achieved 0.00% errors (0/1,547 after health check) and 0 unexpected logouts across 2,686 requests; added BENCH_USER parameter to k6_lb_compare.js so roundrobin and leastconn runs start from identical 0-photo baselines
+- Decision: Switch HAProxy backend algorithm from roundrobin to leastconn because StudiFoto mixes slow photo uploads (~4.5s) with fast feed reads (~190ms)
+- Problem:  Initial 1.2 MB upload payload saturated local client uplink and caused upload timeouts -> reduced benchmark upload payload to 100 KB PNG so 100% of uploads and reads succeed cleanly
+- MR:       !12
+
 
 
