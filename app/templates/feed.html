@@ -52,18 +52,18 @@
         {% for photo in photos %}
           <article class="card photo-card">
             <div class="meta">
-              <strong>@{{ photo.author.username }}</strong>
-              <span>{{ photo.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+              <strong>@{{ photo.author }}</strong>
+              <span>{{ photo.created_at_display }}</span>
             </div>
             <img src="/photos/{{ photo.id }}/image" alt="{{ photo.caption or 'Photo' }}" loading="lazy">
             {% if photo.caption %}
-              <p style="margin: 0.25rem 0 0.5rem;"><strong>@{{ photo.author.username }}</strong> {{ photo.caption }}</p>
+              <p style="margin: 0.25rem 0 0.5rem;"><strong>@{{ photo.author }}</strong> {{ photo.caption }}</p>
             {% endif %}
 
             <div class="actions">
               <form method="post" action="/photos/{{ photo.id }}/like" style="margin:0;">
                 <button type="submit" class="btn {% if photo.id not in liked_photo_ids %}btn-outline{% endif %}">
-                  ♥ {{ photo.likes | length }} Like{% if (photo.likes | length) != 1 %}s{% endif %}
+                  ♥ {{ photo.likes_count }} Like{% if photo.likes_count != 1 %}s{% endif %}
                 </button>
               </form>
             </div>
@@ -71,7 +71,7 @@
             <div class="comments">
               {% for comment in photo.comments %}
                 <div class="comment-row">
-                  <strong>@{{ comment.user.username }}:</strong> {{ comment.content }}
+                  <strong>@{{ comment.author }}:</strong> {{ comment.content }}
                 </div>
               {% endfor %}
               <form method="post" action="/photos/{{ photo.id }}/comments" style="display:flex; gap:0.5rem; margin-top:0.5rem;">
