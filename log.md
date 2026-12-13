@@ -108,5 +108,14 @@
 - Problem:  Initial 1.2 MB upload payload saturated local client uplink and caused upload timeouts -> reduced benchmark upload payload to 100 KB PNG so 100% of uploads and reads succeed cleanly
 - MR:       !12
 
+## 2026-12-13 22:14 -- Issue #13: Document Lab 2 measurements, ADR (Sticky sessions vs. session store), and updated architecture
+- Goal:     Record all Lab 2 experimental results (Steps 3–6), write the Architecture Decision Record on sticky sessions vs. external Redis session store (including HAProxy vs. Azure Load Balancer bonus comparison), and update architecture and operational documentation
+- AI:       Gemini -- "Draft docs/adr/001-sticky-sessions-vs-session-store.md and docs/measurements-lab2.md from our recorded Step 3–6 experiment outputs and update docs/architecture.md and README.md for the 6-VM Lab 2 topology"
+- Result:   Created docs/adr/001-sticky-sessions-vs-session-store.md and docs/measurements-lab2.md; updated docs/architecture.md and README.md
+- Review:   Cross-checked every table value against k6 summary outputs (roundrobin 38.07 req/s / p95 1.03s vs leastconn 42.80 req/s / p95 714.31ms; failover 0.00% errors / 0 logouts across 2,686 requests) and verified ADR covers Context, Decision, Alternatives, and Consequences
+- Decision: Keep BALANCE_ALGO=leastconn, SESSION_BACKEND=redis, and STICKY_SESSIONS=off as the final Lab 2 baseline and tag release v2.0.0 after merge
+- Problem:  None
+- MR:       !13
+
 
 

@@ -76,3 +76,45 @@ flowchart LR
 - **Single Point of Failure (SPOF):** Both the web application and PostgreSQL run in Docker Compose on `app-1`. If the VM fails or is recreated, local database data on the VM is lost. We accept this deliberately for Lab 1.
 - **Reproducible Provisioning:** Network, firewall rules, Public IP, and the VM are provisioned via OpenTofu (`infra/*.tf`), while `cloud-init/app.yaml` installs Docker and Docker Compose automatically on boot.
 - **Pipeline from Day 1:** Every commit merged to `main` runs tests, builds the container image, runs `tofu apply`, deploys via `docker compose`, and verifies the deployment with a smoke test against `/healthz`.
+
+---
+
+## 5. Lab 2 Architecture — Load Balancer, Stateless App Servers, Redis & Monitoring
+
+To remove the app-tier single point of failure and handle traffic spikes without random logouts, Lab 2 splits the monolith into a 6-VM layered topology inside `DevOps-Shahid` (`westeurope`), all running `Standard_B2s` (Debian 13) with no Azure Bastion.
+
+```mermaid
+flowchart LR
+    Users["Users / k6 (Internet)"] -->|"HTTP :80"| PIP["Public IP (lb-1-pip)"]
+    PIP --> LB["lb-1 (HAProxy)<br/>asg-edge | 10.0.0.10<br/>Public IP + SSH Jump Host"]
+
+    subgraph VNet["Azure VNet 10.0.0.0/16 — Subnet 10.0.0.0/24 (DevOps-Shahid)"]
+        LB -->|"HTTP :8080 (check /readyz)"| APP1["studifoto-app-1<br/>asg-app | 10.0.0.11:8080"]
+        LB -->|"HTTP :8080 (check /readyz)"| APP2["studifoto-app-2<br/>asg-app | 10.0.0.12:8080"]
+
+        APP1 & APP2 -->|"TCP :5432"| DB["db-1 (PostgreSQL 16)<br/>asg-data | 10.0.0.21"]
+        DB --- DISK[("Managed Disk 32 GB<br/>db-1-datadisk -> /mnt/pgdata")]
+
+        APP1 & APP2 -->|"TCP :6379"| REDIS["redis-1 (Redis 7)<br/>asg-data | 10.0.0.22"]
+
+        MON["mon-1 (Prometheus + Grafana)<br/>asg-mon | 10.0.0.31"] -->|"Scrape :8080/metrics"| APP1 & APP2
+        MON -->|"Scrape :8404/metrics"| LB
+    end
+
+    FH["FH Network / CI Runner"] -->|"SSH :22"| LB
+    LB -.->|"ssh -J (TCP :22)"| APP1 & APP2 & DB & REDIS & MON
+```
+
+### Layer Isolation & Security Rules
+- **Single public entry point:** Only `lb-1` (`asg-edge`) has a Public IP (`lb-1-pip`). `studifoto-app-1`, `studifoto-app-2`, `db-1`, `redis-1`, and `mon-1` have private IPs only.
+- **ASG-based NSG (`studifoto-nsg`):**
+  - Internet -> `asg-edge` on TCP `80`
+  - FH network (`193.170.32.0/21`) + CI runner -> `asg-edge` on TCP `22`
+  - `asg-edge` -> `asg-app`, `asg-data`, `asg-mon` on TCP `22` (jump-host access via `ssh -J`)
+  - `asg-edge` -> `asg-app` on TCP `8080`
+  - `asg-app` -> `asg-data` on TCP `5432` (PostgreSQL) and TCP `6379` (Redis)
+  - `asg-mon` -> `asg-app` (`8080`) and `asg-edge` (`8404`) for Prometheus scraping
+  - `asg-edge` -> `asg-mon` (`3000`, `9090`) for SSH port-forwarding to Grafana/Prometheus
+  - Default deny (`4096`) blocks all other inbound flows.
+- **Database persistence:** PostgreSQL stores its data directory on an external 32 GB `StandardSSD_LRS` Managed Disk (`db-1-datadisk`) mounted idempotently at `/mnt/pgdata/postgres`, so database data survives recreating `db-1`.
+- **Stateless sessions & load balancing:** Sessions live in Redis (`redis-1`), sticky sessions are disabled, and HAProxy uses `balance leastconn` with `/readyz` health checks. See [ADR 001](adr/001-sticky-sessions-vs-session-store.md) and [Lab 2 Measurements](measurements-lab2.md).
