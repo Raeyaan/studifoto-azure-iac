@@ -1,0 +1,47 @@
+#cloud-config
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - docker.io
+
+groups:
+  - docker
+
+system_info:
+  default_user:
+    groups: [docker]
+
+runcmd:
+  - apt-get install -y docker-compose-v2 || true
+  - |
+    if ! docker compose version >/dev/null 2>&1; then
+      mkdir -p /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins
+      curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
+      chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      cp /usr/local/lib/docker/cli-plugins/docker-compose /usr/libexec/docker/cli-plugins/docker-compose
+    fi
+  - usermod -aG docker studi
+  - systemctl enable docker
+  - systemctl start docker
+  - |
+    DISK="/dev/disk/azure/scsi1/lun0"
+    for i in $(seq 1 30); do
+      [ -b "$DISK" ] && break
+      sleep 2
+    done
+    if [ -b "$DISK" ]; then
+      if ! blkid "$DISK" >/dev/null 2>&1; then
+        mkfs.ext4 -F "$DISK"
+      fi
+      mkdir -p /mnt/pgdata
+      UUID=$(blkid -s UUID -o value "$DISK")
+      grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /mnt/pgdata ext4 defaults,nofail 0 2" >> /etc/fstab
+      mountpoint -q /mnt/pgdata || mount /mnt/pgdata
+      mkdir -p /mnt/pgdata/postgres
+    fi
+  - mkdir -p /opt/studifoto
+  - chown -R studi:studi /opt/studifoto

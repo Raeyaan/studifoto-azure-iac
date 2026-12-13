@@ -73,10 +73,22 @@ tofu_apply:
     - cd infra
     - tofu init -input=false
     - tofu apply -auto-approve -input=false
-    - PUBLIC_IP=$(tofu output -raw public_ip)
+    - PUBLIC_IP=$(tofu output -raw lb_public_ip)
     - APP_URL=$(tofu output -raw app_url)
-    - echo "PUBLIC_IP=${PUBLIC_IP}" > ../infra.env
-    - echo "URL=${APP_URL}" >> ../infra.env
+    - APP_PRIVATE_IPS=$(tofu output -raw app_private_ips)
+    - DB_PRIVATE_IP=$(tofu output -raw db_private_ip)
+    - REDIS_PRIVATE_IP=$(tofu output -raw redis_private_ip)
+    - MON_PRIVATE_IP=$(tofu output -raw mon_private_ip)
+    - |
+      cat <<EOF > ../infra.env
+      PUBLIC_IP=${PUBLIC_IP}
+      LB_PUBLIC_IP=${PUBLIC_IP}
+      URL=${APP_URL}
+      APP_PRIVATE_IPS=${APP_PRIVATE_IPS}
+      DB_PRIVATE_IP=${DB_PRIVATE_IP}
+      REDIS_PRIVATE_IP=${REDIS_PRIVATE_IP}
+      MON_PRIVATE_IP=${MON_PRIVATE_IP}
+      EOF
   artifacts:
     reports:
       dotenv: infra.env
@@ -96,60 +108,10 @@ deploy:
     - chmod 700 ~/.ssh
     - printf "%s\n" "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
     - chmod 600 ~/.ssh/id_ed25519
-    - echo -e "Host *\n\tStrictHostKeyChecking no\n\tUserKnownHostsFile /dev/null\n" > ~/.ssh/config
+    - |
+      printf "Host *\n\tStrictHostKeyChecking no\n\tUserKnownHostsFile /dev/null\n\tIdentityFile ~/.ssh/id_ed25519\n\tServerAliveInterval 15\n" > ~/.ssh/config
   script:
-    - echo "Waiting for VM SSH readiness at studi@${PUBLIC_IP}..."
-    - |
-      for i in $(seq 1 30); do
-        if ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=5 studi@${PUBLIC_IP} "echo ok" >/dev/null 2>&1; then
-          echo "SSH reachable on ${PUBLIC_IP}!"
-          break
-        fi
-        echo "Waiting for SSH ($i/30)..."
-        sleep 10
-      done
-    - echo "Waiting for cloud-init Docker and Docker Compose readiness..."
-    - |
-      READY=0
-      for i in $(seq 1 10); do
-        if ssh -i ~/.ssh/id_ed25519 -o ConnectTimeout=5 studi@${PUBLIC_IP} "sudo which docker && sudo docker compose version" >/dev/null 2>&1; then
-          echo "Docker and Docker Compose are ready on ${PUBLIC_IP}!"
-          READY=1
-          break
-        fi
-        echo "Waiting for cloud-init Docker installation ($i/10)..."
-        sleep 10
-      done
-      if [ "$READY" -ne 1 ]; then
-        echo "Docker or Docker Compose not yet ready from cloud-init; running fallback install..."
-        ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "
-          sudo apt-get update &&
-          sudo apt-get install -y docker.io curl ca-certificates &&
-          sudo mkdir -p /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins &&
-          sudo curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose &&
-          sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose &&
-          sudo cp /usr/local/lib/docker/cli-plugins/docker-compose /usr/libexec/docker/cli-plugins/docker-compose &&
-          sudo systemctl enable --now docker
-        "
-      fi
-    - ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "sudo mkdir -p /opt/studifoto && sudo chown -R studi:studi /opt/studifoto"
-    - scp -i ~/.ssh/id_ed25519 docker-compose.yml Dockerfile requirements.txt studi@${PUBLIC_IP}:/opt/studifoto/
-    - scp -r -i ~/.ssh/id_ed25519 app studi@${PUBLIC_IP}:/opt/studifoto/
-    - |
-      ssh -i ~/.ssh/id_ed25519 studi@${PUBLIC_IP} "
-        printf '%s\n' \
-          'APP_IMAGE=studifoto:${CI_COMMIT_SHORT_SHA}' \
-          'GIT_SHA=${CI_COMMIT_SHORT_SHA}' \
-          'APP_PORT=8000' \
-          'POSTGRES_USER=studi' \
-          'POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-studi}' \
-          'POSTGRES_DB=studifoto' \
-          'SESSION_SECRET=${SESSION_SECRET:-studifoto-prod-secret}' > /opt/studifoto/.env
-        chmod 600 /opt/studifoto/.env
-        cd /opt/studifoto
-        sudo DOCKER_BUILDKIT=0 docker build --build-arg GIT_SHA=${CI_COMMIT_SHORT_SHA} -t studifoto:${CI_COMMIT_SHORT_SHA} .
-        sudo docker compose --env-file .env up -d --no-build --remove-orphans
-      "
+    - sh deploy/ci_deploy.sh
 
 smoke:
   stage: verify
@@ -162,13 +124,21 @@ smoke:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   before_script:
     - apk add --no-cache curl grep
-  script: # is the new version really running?
+  script: # is the new version really running behind HAProxy?
     - |
       for i in $(seq 1 20); do
-        if curl -fsS "$URL/healthz" >/dev/null 2>&1; then
+        if curl -fsS "$URL/readyz" >/dev/null 2>&1; then
           break
         fi
-        echo "Waiting for $URL/healthz ($i/20)..."
+        echo "Waiting for $URL/readyz ($i/20)..."
         sleep 3
       done
+    - curl -fsS "$URL/readyz"
+    - echo ""
     - curl -fsS "$URL/healthz" | grep "$CI_COMMIT_SHORT_SHA"
+    - |
+      echo "Checking load-balanced responses across instances:"
+      for i in $(seq 1 6); do
+        curl -fsS "$URL/healthz"
+        echo ""
+      done

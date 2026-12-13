@@ -1,0 +1,14 @@
+services:
+  app:
+    image: ${APP_IMAGE:-studifoto:latest}
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:${APP_PORT:-8080}"
+    environment:
+      APP_PORT: ${APP_PORT:-8080}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      SESSION_BACKEND: ${SESSION_BACKEND:-memory}
+      SESSION_SECRET: ${SESSION_SECRET:-studifoto-prod-secret}
+      INSTANCE_ID: ${INSTANCE_ID:-app-1}
+      GIT_SHA: ${GIT_SHA:-dev}

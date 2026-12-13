@@ -72,5 +72,14 @@
 - Problem:  JSON clients hitting GET / without a valid session previously received a 303 HTML redirect -> updated GET / to return HTTP 401 for Accept: application/json requests so k6 tests detect logouts cleanly
 - MR:       !8
 
+## 2026-12-13 21:20 -- Issue #9: Provision 6-VM Lab 2 topology, HAProxy, Prometheus+Grafana, and ssh -J CI/CD
+- Goal:     Move from the Day 1 single-VM monolith to the Lab 2 multi-VM architecture: HAProxy VM (asg-edge, Public IP + SSH jump host), 2 app VMs with count=2 (asg-app, port 8080), PostgreSQL VM with persistent 32 GB Managed Disk (asg-data), Redis VM (asg-data), and Prometheus+Grafana VM (asg-mon), all rolled out via GitLab CI/CD using ssh -J
+- AI:       Gemini -- "Refactor infra/*.tf for 6 Standard_B2s VMs with ASG-based NSG rules and a 32 GB Managed Disk on db-1, add HAProxy and Prometheus+Grafana Docker Compose configs, and update .gitlab-ci.yml to deploy all internal VMs via ProxyJump through lb-1"
+- Result:   Updated infra/*.tf, added cloud-init/db.yaml, deploy/{lab2.env,ci_deploy.sh,db/,redis/,app/,lb/,monitoring/}, and updated .gitlab-ci.yml
+- Review:   Verified every VM is Standard_B2s with no Azure Bastion, only lb-1 has a Public IP, NSG rules reference ASGs with one ASG per rule destination, Managed Disk mount is idempotent (blkid check before mkfs.ext4), and ran local tofu plan cleanly
+- Decision: Start Lab 2 deployment with deploy/lab2.env set to SESSION_BACKEND=memory, BALANCE_ALGO=roundrobin, STICKY_SESSIONS=off so Step 3 (random logout in RAM) can be reproduced live before enabling sticky sessions and migrating to Redis
+- Problem:  Azure NSG rules reject multiple destination ASG IDs in a single rule -> split Allow-SSH-22-Edge into three per-layer rules (asg-app, asg-data, asg-mon) and named new count=2 app VMs studifoto-app-1/2 to avoid 409 conflicts while replacing the Day 1 app-1 VM
+- MR:       !9
+
 
 
