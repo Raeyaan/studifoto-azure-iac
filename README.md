@@ -17,5 +17,5 @@ StudiFoto is a web application for uploading photos, following other users, liki
 To avoid unnecessary costs on Azure, deallocate the VM when finished working:
 
 ```bash
-az vm deallocate --resource-group Devops --name app-1
+az vm deallocate --resource-group DevOps-Shahid --name app-1
 ```

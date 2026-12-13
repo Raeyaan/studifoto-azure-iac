@@ -1,13 +1,13 @@
 variable "resource_group" {
   description = "Existing Azure Resource Group name"
   type        = string
-  default     = "Devops"
+  default     = "DevOps-Shahid"
 }
 
 variable "location" {
   description = "Azure region for all resources"
   type        = string
-  default     = "denmarkeast"
+  default     = "westeurope"
 }
 
 variable "subscription_id" {
