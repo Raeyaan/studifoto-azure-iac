@@ -77,3 +77,26 @@ Queried directly from Prometheus on `mon-1` (`10.0.0.31:9090`) and visualized in
 | `t + 60s` | **`0.00`** | **`8.68`** | Batch 3 (`51..74`) committed -> **100% Blob** |
 | `t + 75s` | **`0.00`** | **`8.20`** | 100% Blob (zero DB binary reads) |
 | `t + 90s` | **`0.00`** | **`6.92`** | 100% Blob (cumulative: `db=180`, `blob=543`) |
+
+---
+
+## 4. Bonus Feature: Redis Cache-Aside Feed Caching (`v3.1.0`)
+
+Following Day 1's back-of-the-envelope estimate (`500:1` read-to-write ratio — *"Caching is the biggest lever"*), we implemented per-user feed caching in shared Redis (`app/cache.py`, MR !20–!21) using an O(1) atomic generation counter (`studifoto:feed:ver`) invalidated on every write mutation (`signup`, `upload`, `follow`, `unfollow`, `like`, `comment`) to guarantee read-your-own-writes consistency across `app-1` and `app-2`.
+
+- **Tool & Script:** `k6 v2.4.0` running `loadtest/k6_feed_cache.js` (`10 VUs`, `20s` duration, authenticated `GET /` for user `alan` with 10 photos in feed) — run identically before (`v3.0.0`, uncached PostgreSQL queries on every request) and after (`v3.1.0`, shared Redis feed cache).
+- **Measured Comparison:**
+
+| Metric | Uncached Feed (`v3.0.0`, PostgreSQL) | Redis Cached Feed (`v3.1.0`, `redis-1`) | Improvement |
+| :--- | :---: | :---: | :---: |
+| **Total Requests (`20s`, `10 VUs`)** | `886` (`43.47 req/s`) | **`1,600` (`78.94 req/s`)** | **+81.6% throughput** |
+| **HTTP Error Rate** | `0.00%` (`0 / 886`) | `0.00%` (`0 / 1,600`) | Both 0.00% |
+| **Redis Feed Cache Hits** | `0` (uncached) | **`1,599 / 1,599`** | **100% steady-state hit ratio** |
+| **Feed Latency — Avg** | `175.66 ms` | **`74.55 ms`** | **-57.6% faster** |
+| **Feed Latency — Median (`p50`)** | `140.69 ms` | **`68.86 ms`** | **-51.1% faster** |
+| **Feed Latency — `p90`** | `196.30 ms` | **`98.96 ms`** | **-49.6% faster** |
+| **Feed Latency — `p95`** | `312.98 ms` | **`106.67 ms`** | **-65.9% faster** |
+| **Feed Latency — Max Spike** | `2.55 s` | **`341.44 ms`** | **-86.6% lower spike** |
+
+- **Observability:** Exposed `X-Feed-Cache: hit|miss|bypass` response headers and Prometheus `studifoto_feed_cache_total{result, app_instance}` counters, visualized in Grafana Panels 10 & 11 (`Feed Cache Hits vs Misses / sec` and `Feed Cache Hit Ratio (%)`).
+- **Live Verification Catch:** Post-deploy verification on MR !20 caught a cold-start edge case where `_current_version()` defaulted to `"1"` before `studifoto:feed:ver` existed in Redis, causing the very first `INCR` to also return `"1"`. Fixed in Issue #21 / MR !21 by defaulting to `"0"` with a dedicated cold-start regression test, and verified live across `app-1` and `app-2`.

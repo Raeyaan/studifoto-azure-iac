@@ -46,7 +46,7 @@ class RedisFeedCache:
 
     def _current_version(self) -> str:
         val = self._client.get(self.VERSION_KEY)
-        return str(val) if val is not None else "1"
+        return str(val) if val is not None else "0"
 
     def _key(self, version: str, user_id: int) -> str:
         return f"{self.KEY_PREFIX}{version}:u{user_id}"

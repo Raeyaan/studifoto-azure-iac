@@ -342,3 +342,16 @@ def test_redis_feed_cache_hit_and_read_your_own_writes_invalidation(monkeypatch)
         metrics = client.get("/metrics").text
         assert 'studifoto_feed_cache_total{app_instance="app-1",result="miss"}' in metrics
         assert 'studifoto_feed_cache_total{app_instance="app-2",result="hit"}' in metrics
+
+        # 7. Cold-start regression: if studifoto:feed:ver does not exist yet in Redis,
+        # the very first mutation's INCR must immediately move from version 0 -> 1.
+        fake_redis.data.clear()
+        set_session_store(RedisSessionStore("redis://fake:6379/0", 3600, client=fake_redis))
+        client.post("/login", data={"username": "diana", "password": "password123"}, headers=headers)
+        cold_r1 = client.get("/", headers=headers)
+        assert cold_r1.headers["X-Feed-Cache"] == "miss"
+        assert client.get("/", headers=headers).headers["X-Feed-Cache"] == "hit"
+        assert client.post(f"/photos/{photo_id}/like", headers=headers).status_code == 200
+        cold_r2 = client.get("/", headers=headers)
+        assert cold_r2.headers["X-Feed-Cache"] == "miss"
+        assert cold_r2.json()["photos"][0]["likes_count"] == 0
