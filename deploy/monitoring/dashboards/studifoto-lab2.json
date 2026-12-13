@@ -1,9 +1,9 @@
 {
   "uid": "studifoto-lab2",
-  "title": "StudiFoto — Lab 2 Load Balancer & Stateless Overview",
+  "title": "StudiFoto — Observability Overview (Lab 2 & Lab 3)",
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": { "from": "now-15m", "to": "now" },
   "panels": [
@@ -107,6 +107,35 @@
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Photo Reads / sec by Storage Source (blob vs db)",
+      "gridPos": { "x": 0, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (source) (rate(studifoto_photo_reads_total[30s]))",
+          "legendFormat": "{{source}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Cumulative Photo Reads by Storage Source",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (source) (studifoto_photo_reads_total)",
+          "legendFormat": "{{source}}"
+        }
+      ]
     }
   ]
 }

@@ -149,7 +149,7 @@ for app_ip in $APP_IPS; do
   inst="app-${idx}"
   wait_host_and_docker "$app_ip" 1 "$inst"
   run_scp 1 Dockerfile requirements.txt deploy/app/docker-compose.yml "studi@${app_ip}:/opt/studifoto/"
-  run_scp 1 -r app "studi@${app_ip}:/opt/studifoto/"
+  run_scp 1 -r app scripts "studi@${app_ip}:/opt/studifoto/"
   run_ssh "$app_ip" 1 "
     printf '%s\n' \
       'APP_IMAGE=studifoto:${CI_COMMIT_SHORT_SHA}' \
