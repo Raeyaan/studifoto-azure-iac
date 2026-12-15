@@ -1,6 +1,6 @@
 # Lab 3 Measurements & Verification Results
 
-All measurements below were collected live against the `DevOps-Shahid` deployment (`westeurope`, `http://52.236.142.103`) and private Azure Storage Account `studifotoshahid` (`https://studifotoshahid.blob.core.windows.net/photos`), with every infrastructure and application change rolled out strictly via GitLab CI/CD (MRs !14–!18).
+All measurements below were collected live against the `DevOps-Shahid` deployment (`westeurope`, `http://<LB_PUBLIC_IP>`) and private Azure Storage Account `studifotoshahid` (`https://studifotoshahid.blob.core.windows.net/photos`), with every infrastructure and application change rolled out strictly via GitLab CI/CD (MRs !14–!18).
 
 ---
 
@@ -32,8 +32,8 @@ Before starting the Expand phase, we seeded 5 high-entropy 2 MB PNG photos (`id=
 - Zero storage account keys or connection strings exist anywhere in Git, GitLab CI/CD variables, or `/opt/studifoto/.env`.
 
 ### Live Access & SAS Verification (Post-Contract, SHA `71eb68b5`)
-1. `GET http://52.236.142.103/readyz` -> **`HTTP 200`** (`{"status":"ready","database":"connected","redis":"connected","blob":"connected","session_backend":"redis","instance":"app-2","git_sha":"71eb68b5"}`)
-2. `GET http://52.236.142.103/photos/70/image` (migrated 2 MB photo, no redirect) -> **`HTTP 302`**, `X-Photo-Source: blob`, `Location` contains `skoid=` (5-minute read-only User Delegation SAS signed via Managed Identity)
+1. `GET http://<LB_PUBLIC_IP>/readyz` -> **`HTTP 200`** (`{"status":"ready","database":"connected","redis":"connected","blob":"connected","session_backend":"redis","instance":"app-2","git_sha":"71eb68b5"}`)
+2. `GET http://<LB_PUBLIC_IP>/photos/70/image` (migrated 2 MB photo, no redirect) -> **`HTTP 302`**, `X-Photo-Source: blob`, `Location` contains `skoid=` (5-minute read-only User Delegation SAS signed via Managed Identity)
 3. Follow SAS `Location` directly to Azure Blob Storage -> **`HTTP 200`**, `Content-Type: image/png`, exact **`2,097,152` bytes** intact
 4. Direct anonymous `GET https://studifotoshahid.blob.core.windows.net/photos/70.png` (without SAS query string) -> **`HTTP 409 PublicAccessNotPermitted`**
 5. Post-Contract `POST /photos` upload -> **`HTTP 201`**, `id=79`, `image_key=ddc3c82c71034297892a1d97deb8a447.png` (UUID key uploaded before DB `INSERT`), readable immediately via `302` User Delegation SAS with exact byte match.
@@ -42,7 +42,7 @@ Before starting the Expand phase, we seeded 5 high-entropy 2 MB PNG photos (`id=
 
 ## 3. Parallel Change Phase 2: Live Migration Under `k6` Load
 
-- **Tool & Script:** `k6 v2.4.0` running `loadtest/k6_migration.js` (`8 VUs`, `90s` duration) against `http://52.236.142.103` across 19 photo IDs spanning all three migration batches (`1, 5, 10, 15, 20, 25, 26, 30, 35, 40, 45, 50, 51, 55, 60, 65, 69, 70, 75`) plus periodic live uploads (`POST /photos`).
+- **Tool & Script:** `k6 v2.4.0` running `loadtest/k6_migration.js` (`8 VUs`, `90s` duration) against `http://<LB_PUBLIC_IP>` across 19 photo IDs spanning all three migration batches (`1, 5, 10, 15, 20, 25, 26, 30, 35, 40, 45, 50, 51, 55, 60, 65, 69, 70, 75`) plus periodic live uploads (`POST /photos`).
 - **Concurrent Migration on `studifoto-app-1` (`scripts/migrate_photos.py`):**
   1. **Safe Partial Batch / Abort Proof (`--batch-size 25 --max-batches 1`):** Migrated `25` photos (`ids 1..25`, `2,560,000` bytes in `0.60 s`), stopped cleanly with `remaining=49`, paused `10 s` in mixed (`db` + `blob`) serving mode.
   2. **Resume to Completion (`--batch-size 25 --sleep-between-batches 8`):**

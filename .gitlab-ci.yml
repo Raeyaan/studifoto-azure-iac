@@ -68,7 +68,11 @@ tofu_apply:
     - RUNNER_IP=$(wget -qO- https://api.ipify.org || wget -qO- https://ifconfig.me/ip || echo "")
     - |
       if [ -n "$RUNNER_IP" ]; then
-        export TF_VAR_fh_network_cidrs="[\"193.170.32.0/21\",\"${RUNNER_IP}/32\"]"
+        if [ -n "${ADMIN_SSH_CIDR:-}" ]; then
+          export TF_VAR_allowed_ssh_cidrs="[\"${ADMIN_SSH_CIDR}\",\"${RUNNER_IP}/32\"]"
+        else
+          export TF_VAR_allowed_ssh_cidrs="[\"${RUNNER_IP}/32\"]"
+        fi
       fi
     - cd infra
     - tofu init -input=false

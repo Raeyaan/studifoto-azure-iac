@@ -66,14 +66,14 @@ resource "azurerm_network_security_group" "main" {
   }
 
   security_rule {
-    name                                       = "Allow-SSH-22-FH-to-Edge"
+    name                                       = "Allow-SSH-22-Admin-to-Edge"
     priority                                   = 110
     direction                                  = "Inbound"
     access                                     = "Allow"
     protocol                                   = "Tcp"
     source_port_range                          = "*"
     destination_port_range                     = "22"
-    source_address_prefixes                    = var.fh_network_cidrs
+    source_address_prefixes                    = var.allowed_ssh_cidrs
     destination_application_security_group_ids = [azurerm_application_security_group.edge.id]
   }
 

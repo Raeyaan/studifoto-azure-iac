@@ -2,7 +2,7 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter, Rate } from 'k6/metrics';
 
-const BASE_URL = __ENV.BASE_URL || 'http://52.236.142.103';
+const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8000';
 const MIGRATION_USER = __ENV.MIGRATION_USER || 'alan';
 const MIGRATION_PASS = __ENV.MIGRATION_PASS || 'password123';
 const UPLOAD_EVERY_N = Number(__ENV.UPLOAD_EVERY_N || 25);

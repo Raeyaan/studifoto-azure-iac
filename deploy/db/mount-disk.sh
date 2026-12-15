@@ -6,7 +6,7 @@ MOUNT_DIR="/mnt/pgdata"
 
 if ! mountpoint -q "$MOUNT_DIR"; then
   echo "Waiting for Azure Managed Disk at $DISK..."
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     [ -b "$DISK" ] && break
     sleep 2
   done

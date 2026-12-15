@@ -1,6 +1,6 @@
 # Lab 2 Measurements & Experiment Results
 
-All experiments below were executed live against the 6-VM Lab 2 deployment in Azure Resource Group `DevOps-Shahid` (`westeurope`) behind HAProxy (`http://52.236.142.103`), with every configuration change rolled out exclusively through GitLab CI/CD (`deploy/lab2.env`).
+All experiments below were executed live against the 6-VM Lab 2 deployment in Azure Resource Group `DevOps-Shahid` (`westeurope`) behind HAProxy (`http://<LB_PUBLIC_IP>`), with every configuration change rolled out exclusively through GitLab CI/CD (`deploy/lab2.env`).
 
 ---
 

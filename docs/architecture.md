@@ -22,7 +22,7 @@ Before choosing infrastructure components, we define the functional requirements
 | Category | Requirement | Target / Verification |
 | :--- | :--- | :--- |
 | **Consistency** | Own uploads visible immediately | Read-your-own-writes consistency after photo upload |
-| **Security** | Only the entry point is public | NSG opens only port 80 (HTTP) to the internet and port 22 (SSH) to the FH network; no secrets in the Git repo |
+| **Security** | Only the entry point is public | NSG opens only port 80 (HTTP) to the internet and port 22 (SSH) to allowlisted admin CIDRs; no secrets in the Git repo |
 | **Operations** | Reproducible infrastructure | Full rebuild via `tofu destroy && tofu apply` in under 15–20 minutes |
 | **Delivery** | Automated deployments only | Every change reaches production exclusively through the GitLab CI/CD pipeline in under 15 minutes |
 | **Cost** | Budget-friendly resources | VM size restricted to `Standard_B2s`; no Azure Bastion; deallocate VM after work (`az vm deallocate`) |
@@ -60,7 +60,7 @@ For the initial milestone, StudiFoto runs as a **monolith on a single Azure VM**
 ```mermaid
 flowchart LR
     Users["Users (Browser)"] -->|HTTP :80| PIP["Public IP"]
-    PIP --> NSG["NSG Firewall<br/>80: open<br/>22: FH network only<br/>all else: closed"]
+    PIP --> NSG["NSG Firewall<br/>80: open<br/>22: admin CIDR only<br/>all else: closed"]
     subgraph RG["Azure Resource Group: DevOps-Shahid"]
         NSG --> VNet["VNet / Subnet 10.0.0.0/24"]
         subgraph VM["VM: app-1 (Standard_B2s, Debian 13)"]
@@ -101,7 +101,7 @@ flowchart LR
         MON -->|"Scrape :8404/metrics"| LB
     end
 
-    FH["FH Network / CI Runner"] -->|"SSH :22"| LB
+    ADMIN["Admin Network / CI Runner"] -->|"SSH :22"| LB
     LB -.->|"ssh -J (TCP :22)"| APP1 & APP2 & DB & REDIS & MON
 ```
 
@@ -109,7 +109,7 @@ flowchart LR
 - **Single public entry point:** Only `lb-1` (`asg-edge`) has a Public IP (`lb-1-pip`). `studifoto-app-1`, `studifoto-app-2`, `db-1`, `redis-1`, and `mon-1` have private IPs only.
 - **ASG-based NSG (`studifoto-nsg`):**
   - Internet -> `asg-edge` on TCP `80`
-  - FH network (`193.170.32.0/21`) + CI runner -> `asg-edge` on TCP `22`
+  - Admin network (`var.allowed_ssh_cidrs`) + CI runner -> `asg-edge` on TCP `22`
   - `asg-edge` -> `asg-app`, `asg-data`, `asg-mon` on TCP `22` (jump-host access via `ssh -J`)
   - `asg-edge` -> `asg-app` on TCP `8080`
   - `asg-app` -> `asg-data` on TCP `5432` (PostgreSQL) and TCP `6379` (Redis)

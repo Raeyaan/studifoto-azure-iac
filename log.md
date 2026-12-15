@@ -10,7 +10,7 @@
 - MR:       !1
 
 ## 2026-11-12 22:20 -- Issue #2: OpenTofu infrastructure and cloud-init bootstrap
-- Goal:     Provision VNet, subnet (10.0.0.0/24), NSG (80 public, 22 FH network), Public IP, and Standard_B2s Debian 13 VM (app-1) via OpenTofu and cloud-init
+- Goal:     Provision VNet, subnet (10.0.0.0/24), NSG (80 public, 22 admin CIDR), Public IP, and Standard_B2s Debian 13 VM (app-1) via OpenTofu and cloud-init
 - AI:       Gemini -- "Write OpenTofu resources for Azure VNet, NSG, Public IP, and a Standard_B2s Debian 13 Linux VM with cloud-init installing Docker"
 - Result:   infra/*.tf, infra/.terraform.lock.hcl, and cloud-init/app.yaml generated
 - Review:   Verified VM size is Standard_B2s, admin_username is studi, NSG blocks all inbound ports except 80 and 22, and ran tofu init & tofu plan locally (7 resources to add)
@@ -40,8 +40,8 @@
 - Goal:     Fix the red main pipeline (#4184/#4185) so tofu_apply authenticates to Azure without external OIDC and deploy builds/starts the app on app-1 without requiring inbound access to the private FH GitLab registry.
 - AI:       Gemini -- "Update .gitlab-ci.yml so tofu_apply authenticates via Azure CLI and deploy copies the app context to app-1 via SCP to build and start Docker Compose"
 - Result:   Updated .gitlab-ci.yml (removed id_tokens OIDC, switched tofu_apply to mcr.microsoft.com/azure-cli with OpenTofu + AZURE_CLI_CACHE_B64, updated deploy to SCP build context and run docker build + docker compose up -d).
-- Review:   Confirmed gitlab.itplus.fh-joanneum.at resolves to internal IP 10.221.24.21 (unreachable from Azure AD for OIDC and unreachable from the Azure VM for registry pulls). Verified DOCKER_BUILDKIT=0 works cleanly on Debian docker.io without buildx.
-- Decision: Use Azure CLI token-cache authentication (use_cli = true) for OpenTofu in CI since FH JOANNEUM's student tenant restricts App Registrations (allowedToCreateApps=false) and OIDC issuer URLs are intranet-only.
+- Review:   Confirmed self-hosted GitLab resolves to an internal intranet IP (unreachable from Azure AD for OIDC and unreachable from the Azure VM for registry pulls). Verified DOCKER_BUILDKIT=0 works cleanly on Debian docker.io without buildx.
+- Decision: Use Azure CLI token-cache authentication (use_cli = true) for OpenTofu in CI since the managed tenant restricts App Registrations (allowedToCreateApps=false) and OIDC issuer URLs are intranet-only.
 - Problem:  Pipeline #4185 red (AADSTS90061: Request to External OIDC endpoint failed) -> fixed in Issue #5 / MR !5.
 - MR:       !5
 
@@ -84,7 +84,7 @@
 ## 2026-12-13 21:33 -- Issue #10: Step 3 & Step 4 experiments (in-RAM random logout and HAProxy sticky sessions)
 - Goal:     Reproduce the random logout problem with in-RAM sessions (Step 3), then enable HAProxy cookie-based sticky sessions (SRVID) via CI/CD to test what happens when app-1 stops (Step 4)
 - AI:       Gemini -- "Toggle STICKY_SESSIONS=on in deploy/lab2.env to enable HAProxy SRVID cookie affinity for the Step 4 experiment"
-- Result:   Updated deploy/lab2.env (STICKY_SESSIONS=on); Step 3 run against 52.236.142.103 confirmed 5/10 requests logged out with HTTP 401 when hitting the opposite instance (app-1 vs app-2)
+- Result:   Updated deploy/lab2.env (STICKY_SESSIONS=on); Step 3 run against <LB_PUBLIC_IP> confirmed 5/10 requests logged out with HTTP 401 when hitting the opposite instance (app-1 vs app-2)
 - Review:   Verified Prometheus on mon-1 recorded the session misses (studifoto_session_misses_total) and Grafana auto-loaded the Lab 2 dashboard; next we will test stopping studifoto-app-1 under sticky sessions
 - Decision: Keep SESSION_BACKEND=memory for Step 4 only to demonstrate why sticky sessions still fail on instance loss, before migrating to Redis in Issue #11
 - Problem:  None during config toggle; random logouts on Step 3 occurred exactly as predicted (50% failure rate across 2 instances)

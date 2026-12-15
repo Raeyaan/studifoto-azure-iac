@@ -1,7 +1,7 @@
 variable "resource_group" {
   description = "Existing Azure Resource Group name"
   type        = string
-  default     = "DevOps-Shahid"
+  default     = "studifoto-rg"
 }
 
 variable "location" {
@@ -25,7 +25,7 @@ variable "app_count" {
 variable "storage_suffix" {
   description = "Globally unique lowercase alphanumeric suffix for the Azure Storage Account (studifoto<suffix>)"
   type        = string
-  default     = "shahid"
+  default     = "demo"
 }
 
 variable "ssh_public_key" {
@@ -34,10 +34,10 @@ variable "ssh_public_key" {
   default     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderForLocalPlanOnly studi@studifoto"
 }
 
-variable "fh_network_cidrs" {
-  description = "CIDR blocks allowed to access TCP port 22 (SSH) on the HAProxy jump host (FH JOANNEUM network and CI runner)"
+variable "allowed_ssh_cidrs" {
+  description = "CIDR blocks allowed to access TCP port 22 (SSH) on the HAProxy jump host (admin network and CI runner)"
   type        = list(string)
   default = [
-    "193.170.32.0/21"
+    "203.0.113.0/24"
   ]
 }

@@ -1,5 +1,9 @@
-# Course slide PDFs & local notes
+# Local PDFs & notes
 *.pdf
+
+# Local SQLite databases
+*.db
+*.sqlite3
 
 # OpenTofu / Terraform
 **/.terraform/*
