@@ -42,6 +42,7 @@ DATABASE_URL=sqlite:///./local.db SESSION_BACKEND=memory uvicorn app.main:app --
 - [`tests/`](tests/) — Automated unit and endpoint tests (`pytest`).
 - [`loadtest/`](loadtest/) — Reproducible `k6` failover (`k6_failover.js`), load-balancer comparison (`k6_lb_compare.js`), live migration (`k6_migration.js`), and Redis feed-cache benchmark (`k6_feed_cache.js`) scripts.
 - [`.gitlab-ci.yml`](.gitlab-ci.yml) — 5-stage GitLab CI/CD pipeline (`test` -> `build` -> `provision` -> `deploy` -> `verify`).
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — GitHub Actions CI pipeline (`pytest`, ShellCheck on `deploy/*.sh`, OpenTofu `fmt`/`validate`, and Docker build + `/healthz`/`/readyz`/`/metrics` smoke test).
 - [`log.md`](log.md) — Engineering traceability log updated with every Merge Request.
 
 ## Accessing Internal VMs & Grafana Dashboard (Jump Host)
